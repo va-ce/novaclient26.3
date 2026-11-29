@@ -1,4 +1,4 @@
-# Nova Client 0.2.0 — Fabric 26.3
+# Nova Client 0.2.1 — Fabric 26.3
 
 A client-only Fabric mod for Minecraft Java Edition 26.3.
 
@@ -11,14 +11,17 @@ A client-only Fabric mod for Minecraft Java Edition 26.3.
 - Built-in **Entity ESP (Debug)** visualizer for entities already tracked by the client:
   - players, hostile mobs, and passive mobs can be toggled separately;
   - separate colors for players, hostile mobs, and passive mobs;
-  - wireframe or translucent filled boxes;
+  - wireframe or visibly filled boxes with an outline;
+  - optional always-on-top boxes for single-player or explicitly authorized test worlds;
   - adjustable render range and line width;
   - enabled state and settings are persisted in `config/nova_client/modules.properties`.
 - Java `ServiceLoader` add-on API for separate module JARs.
 
-## ESP rendering behavior
+## ESP rendering notes
 
-The visualizer uses Minecraft's debug-gizmo renderer and only iterates entities that the client already has loaded/tracked. Boxes use the normal depth-tested rendering path: they are occluded by world geometry and are **not** forced through walls. This module is intended for single-player worlds, local testing, or multiplayer environments where the server owner has explicitly permitted debug visualizations. It does not contain anti-cheat bypass or stealth functionality.
+The visualizer emits debug gizmos during Fabric API's `LevelExtractionEvents.END_EXTRACTION` per-frame callback. This replaces the earlier client-tick submission path, which could only enqueue temporary gizmos at tick rate and caused visible flicker at higher frame rates. Filled mode uses both the stroke and fill components of `GizmoStyle`, with a stronger fill alpha for clear visibility.
+
+The `Durch Wände (nur mit Erlaubnis)` option uses Minecraft's explicit always-on-top debug-gizmo mode. Use it only in single-player or on multiplayer servers where the server owner has explicitly permitted this visualization. Nova Client does not include anti-cheat bypass or stealth functionality.
 
 ## Toolchain
 
@@ -35,7 +38,7 @@ The project uses the 26.3 Mojang-mapped names and split `main` / `client` source
 
 1. Use a JDK 25 and Gradle 9.9.1.
 2. Open this folder as a Gradle project, or run `gradle --no-daemon clean build`.
-3. Copy `build/libs/nova-client-0.2.0.jar` to the Minecraft 26.3 Fabric instance's `mods` folder. Install Fabric API in that instance too.
+3. Copy `build/libs/nova-client-0.2.1.jar` to the Minecraft 26.3 Fabric instance's `mods` folder. Install Fabric API in that instance too.
 
 The repository includes `.github/workflows/build.yml`, which builds the mod on pushes to `main` / `master` and can also be started manually from **Actions → Build Nova Client → Run workflow**. The workflow uploads the runtime mod JAR as an artifact; the sources JAR is not included in that artifact.
 
