@@ -31,13 +31,37 @@ jobs:
           java --version
           gradle --version
 
+      - name: Test Base Scout scoring heuristics
+        run: |
+          mkdir -p build/scoring-test
+          javac -d build/scoring-test src/client/java/dev/novaclient/modules/BaseScoutScoring.java tools/BaseScoutScoringTest.java
+          java -cp build/scoring-test BaseScoutScoringTest
+
       - name: Build mod
         run: gradle --no-daemon clean build
+
+      - name: Verify mod contents
+        shell: bash
+        run: |
+          test -s build/libs/nova-client-0.4.3.jar
+          jar tf build/libs/nova-client-0.4.3.jar > jar-contents.txt
+          grep -qx 'fabric.mod.json' jar-contents.txt
+          grep -qx 'dev/novaclient/modules/EntityEspModule.class' jar-contents.txt
+          grep -qx 'dev/novaclient/modules/BaseScoutModule.class' jar-contents.txt
+          grep -qx 'dev/novaclient/modules/BaseScoutScoring.class' jar-contents.txt
+          grep -qx 'dev/novaclient/modules/FreecamModule.class' jar-contents.txt
+          grep -qx 'dev/novaclient/modules/FullbrightModule.class' jar-contents.txt
+          grep -qx 'dev/novaclient/api/ClientModule.class' jar-contents.txt
+          grep -qx 'dev/novaclient/api/ModuleContext.class' jar-contents.txt
+          grep -qx 'dev/novaclient/mixin/ClientPacketListenerMixin.class' jar-contents.txt
+          grep -qx 'dev/novaclient/mixin/MultiPlayerGameModeMixin.class' jar-contents.txt
+          grep -qx 'dev/novaclient/mixin/SoundManagerMixin.class' jar-contents.txt
+          grep -qx 'dev/novaclient/mixin/LightmapRenderStateExtractorMixin.class' jar-contents.txt
 
       - name: Upload mod JAR
         uses: actions/upload-artifact@v7
         with:
-          name: nova-client-fabric-26.3-v0.3.1
-          path: build/libs/nova-client-0.3.1.jar
+          name: nova-client-fabric-26.3-v0.4.3
+          path: build/libs/nova-client-0.4.3.jar
           if-no-files-found: error
           retention-days: 14

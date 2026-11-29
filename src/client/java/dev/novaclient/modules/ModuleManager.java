@@ -62,6 +62,7 @@ public final class ModuleManager {
         register(new EntityEspModule(), false, knownIds);
         register(new BaseScoutModule(), false, knownIds);
         register(new FullbrightModule(), false, knownIds);
+        register(new FreecamModule(), false, knownIds);
         discoverExternalModules(knownIds);
         saveState();
     }
@@ -175,6 +176,16 @@ public final class ModuleManager {
 
     public static int externalModuleCount() {
         return (int) MODULES.stream().filter(ModuleEntry::external).count();
+    }
+
+    public static void toggleById(String moduleId) {
+        for (ModuleEntry entry : MODULES) {
+            if (entry.module.id().equals(moduleId)) {
+                setEnabled(entry, !entry.enabled);
+                return;
+            }
+        }
+        NovaClient.LOGGER.warning("Unknown Nova module keybind target: " + moduleId);
     }
 
     public static void setEnabled(ModuleEntry entry, boolean enabled) {

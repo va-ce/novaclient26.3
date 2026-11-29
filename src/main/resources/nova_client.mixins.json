@@ -5,7 +5,8 @@
   "client": [
     "LightmapRenderStateExtractorMixin",
     "SoundManagerMixin",
-    "ClientPacketListenerMixin"
+    "ClientPacketListenerMixin",
+    "MultiPlayerGameModeMixin"
   ],
   "injectors": {
     "defaultRequire": 1

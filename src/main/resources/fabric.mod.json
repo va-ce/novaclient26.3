@@ -3,7 +3,7 @@
   "id": "nova_client",
   "version": "${version}",
   "name": "Nova Client",
-  "description": "A client-side HUD, module framework, local item-cluster scout, and fullbright utility.",
+  "description": "Client-side HUD and local debug modules: ESP labels, loaded-chunk Base Scout, Freecam and Night-Vision-style Fullbright.",
   "environment": "client",
   "mixins": ["nova_client.mixins.json"],
   "entrypoints": {
@@ -15,6 +15,6 @@
     "fabricloader": ">=0.20.1",
     "minecraft": "~26.3",
     "java": ">=25",
-    "fabric-api": ">=0.166.0"
+    "fabric-api": ">=0.167.0"
   }
 }

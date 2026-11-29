@@ -15,23 +15,34 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gizmos.GizmoProperties;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -42,98 +53,81 @@ import java.util.Properties;
 import java.util.Set;
 
 /**
- * Local scouting helpers. This module only analyses entities, sounds and block events
- * already delivered to / tracked by the client. It never requests chunks or server data.
+ * Base Scout analyses only data already present on the client. Chunk scans request FULL
+ * chunks with loadOrGenerate=false; no chunk forcing, packet probing or server access is used.
+ * Block provenance is unavailable in vanilla client chunk data, so all "player-built" labels
+ * are evidence-based heuristics, never a definitive claim.
  */
 public final class BaseScoutModule implements ClientModule {
     private static final long MILLIS_PER_DAY = 86_400_000L;
-    private static final int CLUSTER_EDGE = 8;
+    private static final int CLUSTER_EDGE = 12;
     private static final long SIGNAL_MARKER_LIFETIME_MS = 15_000L;
+    // Keep scoring evidence longer than the visible marker: a large radius is scanned in batches.
+    private static final long CHUNK_EVENT_EVIDENCE_LIFETIME_MS = 120_000L;
+    private static final long LOCAL_DROP_SUPPRESSION_MS = 60_000L;
+    private static final int MAX_LOCAL_PLACEMENT_MARKERS = 50_000;
+    private static final int MAX_EVIDENCE_MARKERS_PER_CHUNK = 48;
     private static volatile BaseScoutModule instance;
 
-    private final BooleanSetting itemClusterScanner = new BooleanSetting(
-            "item_cluster_scanner", "Item-Cluster-Scanner", true
-    );
-    private final BooleanSetting redstoneSoundScanner = new BooleanSetting(
-            "redstone_sound_scanner", "Redstone-Sounds erkennen", true
-    );
+    private final BooleanSetting itemClusterScanner = new BooleanSetting("item_cluster_scanner", "Item-Cluster-Scanner", true);
+    private final BooleanSetting blockPatternScanner = new BooleanSetting("block_pattern_scanner", "Blockmuster-Scanner", true);
+    private final BooleanSetting storageDetector = new BooleanSetting("storage_detector", "Storage Detector", true);
+    private final BooleanSetting redstoneSoundScanner = new BooleanSetting("redstone_sound_scanner", "Redstone-Sounds erkennen", true);
     private final BooleanSetting pistonSounds = new BooleanSetting("piston_sounds", "Pistons", true);
-    private final BooleanSetting switchSounds = new BooleanSetting("switch_sounds", "Lever / Buttons", true);
-    private final BooleanSetting deviceSounds = new BooleanSetting(
-            "device_sounds", "Dispenser / Dropper / Observer", true
-    );
-    private final BooleanSetting blockEventScanner = new BooleanSetting(
-            "block_event_scanner", "Piston-/Container-Blockevents", true
-    );
-    private final BooleanSetting pistonBlockEvents = new BooleanSetting(
-            "piston_block_events", "Piston-Bewegungsereignisse", true
-    );
-    private final BooleanSetting containerBlockEvents = new BooleanSetting(
-            "container_block_events", "Truhen-/Shulker-Ereignisse", true
-    );
-    private final ChoiceSetting scanIntervalUnit = new ChoiceSetting(
-            "scan_interval_unit", "Intervall-Einheit", "Sekunden", List.of("Sekunden", "Ticks")
-    );
-    private final NumberSetting scanInterval = new NumberSetting(
-            "scan_interval", "Scan-Intervall", 5.0, 1.0, 1200.0, 1.0
-    );
-    private final NumberSetting scanRadiusChunks = new NumberSetting(
-            "scan_radius_chunks", "Radius (Chunks)", 4.0, 1.0, 12.0, 1.0
-    );
-    private final NumberSetting minimumItemEntities = new NumberSetting(
-            "minimum_item_entities", "Mindestens Item-Entities", 12.0, 2.0, 100.0, 1.0
-    );
-    private final NumberSetting minimumItemCount = new NumberSetting(
-            "minimum_item_count", "Mindestens Items gesamt", 32.0, 2.0, 512.0, 2.0
-    );
-    private final NumberSetting alertThreshold = new NumberSetting(
-            "alert_threshold", "Benachrichtigung ab Score", 85.0, 1.0, 100.0, 1.0
-    );
-    private final NumberSetting historyDays = new NumberSetting(
-            "history_days", "Historie aufbewahren (Tage)", 7.0, 1.0, 30.0, 1.0
-    );
-    private final NumberSetting maximumHistory = new NumberSetting(
-            "maximum_history", "Maximale Fund-Einträge", 200.0, 10.0, 1000.0, 10.0
-    );
-    private final BooleanSetting showMarkers = new BooleanSetting(
-            "show_markers", "Fundstellen markieren", true
-    );
-    private final ChoiceSetting markerColor = new ChoiceSetting(
-            "marker_color", "Marker-Farbe", "Cyan",
-            List.of("Cyan", "Rot", "Grün", "Gelb", "Orange", "Violett", "Weiß")
-    );
-    private final ChoiceSetting markerStyle = new ChoiceSetting(
-            "marker_style", "Marker-Stil", "Position + Chunk",
-            List.of("Position + Chunk", "Nur Position", "Nur Chunk")
-    );
-    private final NumberSetting markerLineWidth = new NumberSetting(
-            "marker_line_width", "Marker-Linienstärke", 3.0, 1.0, 6.0, 0.5
-    );
-    private final NumberSetting markerFillOpacity = new NumberSetting(
-            "marker_fill_opacity", "Marker-Füllung (%)", 28.0, 5.0, 80.0, 5.0
-    );
-    private final BooleanSetting markerPillar = new BooleanSetting(
-            "marker_pillar", "Positions-Säule anzeigen", true
-    );
-    private final ActionSetting openHistory = new ActionSetting(
-            "open_history", "Fundhistorie", "Historie öffnen", this::openHistory
-    );
-    private final ActionSetting clearHistory = new ActionSetting(
-            "clear_history", "Gesamte Fundhistorie", "Historie löschen", this::clearHistory
-    );
+    private final BooleanSetting switchSounds = new BooleanSetting("switch_sounds", "Lever / Buttons / Plates", true);
+    private final BooleanSetting deviceSounds = new BooleanSetting("device_sounds", "Dispenser / Dropper / Observer", true);
+    private final BooleanSetting blockEventScanner = new BooleanSetting("block_event_scanner", "Empfangene Blockevents", true);
+    private final BooleanSetting blockStateUpdateScanner = new BooleanSetting("block_state_update_scanner", "Frühe Blockzustands-Updates", true);
+    private final BooleanSetting pistonBlockEvents = new BooleanSetting("piston_block_events", "Piston-Bewegungsereignisse", true);
+    private final BooleanSetting containerBlockEvents = new BooleanSetting("container_block_events", "Truhen-/Shulker-Ereignisse", true);
 
-    private final Path historyFile = FabricLoader.getInstance().getConfigDir()
-            .resolve("nova_client").resolve("base_scout_history.properties");
+    private final ChoiceSetting scanIntervalUnit = new ChoiceSetting("scan_interval_unit", "Intervall-Einheit", "Sekunden", List.of("Sekunden", "Ticks"));
+    private final NumberSetting scanInterval = new NumberSetting("scan_interval", "Scan-Intervall", 3.0, 1.0, 1200.0, 1.0);
+    private final NumberSetting scanRadiusChunks = new NumberSetting("scan_radius_chunks", "Radius (Chunks)", 4.0, 1.0, 12.0, 1.0);
+    private final NumberSetting chunksPerCycle = new NumberSetting("chunks_per_cycle", "Chunks pro Scan-Schritt", 8.0, 1.0, 32.0, 1.0);
+    private final NumberSetting minimumItemEntities = new NumberSetting("minimum_item_entities", "Mindestens Item-Entities", 12.0, 2.0, 100.0, 1.0);
+    private final NumberSetting minimumItemCount = new NumberSetting("minimum_item_count", "Mindestens Items gesamt", 32.0, 2.0, 512.0, 2.0);
+    private final NumberSetting alertThreshold = new NumberSetting("alert_threshold", "Benachrichtigung ab Score", 85.0, 1.0, 100.0, 1.0);
+    private final BooleanSetting ignoreOwnActions = new BooleanSetting("ignore_own_actions", "Eigene Platzierungen/Drops ignorieren", true);
+    private final BooleanSetting allowAuthorizedMultiplayer = new BooleanSetting("authorized_multiplayer", "Auf freigegebenen Servern aktivieren", false);
+    private final BooleanSetting showMarkers = new BooleanSetting("show_markers", "Fundstellen markieren", true);
+    private final BooleanSetting markersThroughWalls = new BooleanSetting("markers_through_walls", "Marker durch Wände (nur erlaubt)", true);
+    private final ChoiceSetting markerColor = new ChoiceSetting("marker_color", "Marker-Farbe", "Cyan", List.of("Cyan", "Rot", "Grün", "Gelb", "Orange", "Violett", "Weiß"));
+    private final ChoiceSetting markerStyle = new ChoiceSetting("marker_style", "Marker-Stil", "Position + Chunk", List.of("Position + Chunk", "Nur Position", "Nur Chunk"));
+    private final NumberSetting markerLineWidth = new NumberSetting("marker_line_width", "Marker-Linienstärke", 3.0, 1.0, 6.0, 0.5);
+    private final NumberSetting markerFillOpacity = new NumberSetting("marker_fill_opacity", "Marker-Füllung (%)", 32.0, 5.0, 85.0, 5.0);
+    private final BooleanSetting markerPillar = new BooleanSetting("marker_pillar", "Positions-Säule anzeigen", true);
+    private final NumberSetting historyDays = new NumberSetting("history_days", "Historie aufbewahren (Tage)", 7.0, 1.0, 30.0, 1.0);
+    private final NumberSetting maximumHistory = new NumberSetting("maximum_history", "Maximale Fund-Einträge", 200.0, 10.0, 1000.0, 10.0);
+    private final ActionSetting openHistory = new ActionSetting("open_history", "Fundhistorie", "Historie öffnen", this::openHistory);
+    private final ActionSetting clearHistory = new ActionSetting("clear_history", "Gesamte Fundhistorie", "Historie löschen", this::clearHistory);
+
+    private final Path historyFile = FabricLoader.getInstance().getConfigDir().resolve("nova_client").resolve("base_scout_history.properties");
     private final Map<String, HistoryEntry> history = new LinkedHashMap<>();
     private final Map<String, Long> recentAlerts = new HashMap<>();
-    private final Map<ClusterKey, ObservationState> observations = new HashMap<>();
+    private final Map<ClusterKey, ObservationState> itemObservations = new HashMap<>();
+    private final Map<String, ObservationState> chunkSweepObservations = new HashMap<>();
+    private final Map<String, ChunkCandidate> chunkCandidates = new LinkedHashMap<>();
     private final Map<String, SignalMarker> liveSignalMarkers = new LinkedHashMap<>();
+    private final Map<String, SignalMarker> recentChunkSignals = new HashMap<>();
+    private final Map<BlockPos, Long> locallyPlacedBlocks = new LinkedHashMap<>();
+    private final List<LocalDrop> recentLocalDrops = new ArrayList<>();
+    private final Deque<ChunkPos> scanQueue = new ArrayDeque<>();
+
     private volatile List<ItemCluster> currentClusters = List.of();
+    private volatile List<ChunkCandidate> currentChunkCandidates = List.of();
     private volatile List<SignalMarker> currentSignals = List.of();
     private volatile boolean active;
     private int ticksSinceScan;
+    private int scanCenterX = Integer.MIN_VALUE;
+    private int scanCenterZ = Integer.MIN_VALUE;
+    private int scanRadius = -1;
+    private int scanSweep;
+    private int chunksScannedInSweep;
     private volatile String notification = "";
     private volatile long notificationUntil;
+    private String currentDimension = "";
+    private Object currentLevelIdentity;
 
     public BaseScoutModule() {
         instance = this;
@@ -142,48 +136,21 @@ public final class BaseScoutModule implements ClientModule {
         LevelExtractionEvents.END_EXTRACTION.register(context -> renderMarkers());
     }
 
-    @Override
-    public String id() {
-        return "base_scout";
-    }
-
-    @Override
-    public String name() {
-        return "Base Scout";
-    }
-
-    @Override
-    public String description() {
-        return "Lokale Item-Cluster-Analyse sowie empfangene Sound-/Blockevents";
-    }
+    @Override public String id() { return "base_scout"; }
+    @Override public String name() { return "Base Scout"; }
+    @Override public String description() { return "Kontextbasierte Analyse geladener Chunks, Item-Cluster und empfangener Ereignisse"; }
 
     @Override
     public List<ModuleSetting<?>> settings() {
         return List.of(
-                itemClusterScanner,
-                redstoneSoundScanner,
-                pistonSounds,
-                switchSounds,
-                deviceSounds,
-                blockEventScanner,
-                pistonBlockEvents,
-                containerBlockEvents,
-                scanIntervalUnit,
-                scanInterval,
-                scanRadiusChunks,
-                minimumItemEntities,
-                minimumItemCount,
-                alertThreshold,
-                showMarkers,
-                markerColor,
-                markerStyle,
-                markerLineWidth,
-                markerFillOpacity,
-                markerPillar,
-                historyDays,
-                maximumHistory,
-                openHistory,
-                clearHistory
+                itemClusterScanner, blockPatternScanner, storageDetector,
+                redstoneSoundScanner, pistonSounds, switchSounds, deviceSounds,
+                blockEventScanner, blockStateUpdateScanner, pistonBlockEvents, containerBlockEvents,
+                scanIntervalUnit, scanInterval, scanRadiusChunks, chunksPerCycle,
+                minimumItemEntities, minimumItemCount, alertThreshold, ignoreOwnActions,
+                allowAuthorizedMultiplayer, showMarkers, markersThroughWalls, markerColor,
+                markerStyle, markerLineWidth, markerFillOpacity, markerPillar,
+                historyDays, maximumHistory, openHistory, clearHistory
         );
     }
 
@@ -191,169 +158,427 @@ public final class BaseScoutModule implements ClientModule {
     public void onEnable(ModuleContext context) {
         active = true;
         ticksSinceScan = 0;
+        resetScanQueue();
     }
 
     @Override
     public void onDisable(ModuleContext context) {
         active = false;
         currentClusters = List.of();
+        currentChunkCandidates = List.of();
         currentSignals = List.of();
+        scanQueue.clear();
     }
 
     private void onClientTick(Minecraft client) {
         if (!active || client.level == null || client.player == null) {
             currentClusters = List.of();
+            currentChunkCandidates = List.of();
+            currentSignals = List.of();
+            return;
+        }
+        if (!client.hasSingleplayerServer() && !allowAuthorizedMultiplayer.value()) {
+            currentClusters = List.of();
+            currentChunkCandidates = List.of();
             currentSignals = List.of();
             return;
         }
 
+        String dimension = client.level.dimension().location().toString();
+        if (client.level != currentLevelIdentity || !dimension.equals(currentDimension)) {
+            currentLevelIdentity = client.level;
+            currentDimension = dimension;
+            clearLiveScanState();
+            // Own-action markers are session-local and must never leak across world instances.
+            locallyPlacedBlocks.clear();
+            recentLocalDrops.clear();
+        }
+
         long now = System.currentTimeMillis();
         liveSignalMarkers.entrySet().removeIf(entry -> now - entry.getValue().timestamp > SIGNAL_MARKER_LIFETIME_MS);
+        recentChunkSignals.entrySet().removeIf(entry -> now - entry.getValue().timestamp > CHUNK_EVENT_EVIDENCE_LIFETIME_MS);
+        recentLocalDrops.removeIf(drop -> now - drop.timestamp > LOCAL_DROP_SUPPRESSION_MS);
+        recentAlerts.entrySet().removeIf(entry -> now - entry.getValue() > 30_000L);
+        pruneHistory(now);
         currentSignals = List.copyOf(liveSignalMarkers.values());
-
-        if (!itemClusterScanner.value()) {
-            currentClusters = List.of();
-            return;
-        }
 
         ticksSinceScan++;
         if (ticksSinceScan >= intervalInTicks()) {
             ticksSinceScan = 0;
-            scanItemClusters(client);
+            if (itemClusterScanner.value()) scanItemClusters(client, now);
+            if (blockPatternScanner.value() || storageDetector.value()) scanNextChunkBatch(client, now);
         }
+    }
+
+    private boolean isAllowedWorld(Minecraft client) {
+        return client.hasSingleplayerServer() || allowAuthorizedMultiplayer.value();
     }
 
     private int intervalInTicks() {
         int configured = Math.max(1, scanInterval.value().intValue());
-        return "Sekunden".equals(scanIntervalUnit.value()) ? configured * 20 : configured;
+        return "Sekunden".equals(scanIntervalUnit.value()) ? Math.max(20, configured * 20) : configured;
     }
 
-    private void scanItemClusters(Minecraft client) {
-        int chunkRadius = scanRadiusChunks.value().intValue();
-        int playerChunkX = ((int) Math.floor(client.player.getX())) >> 4;
-        int playerChunkZ = ((int) Math.floor(client.player.getZ())) >> 4;
-        Map<ClusterKey, ClusterAccumulator> accumulators = new HashMap<>();
+    private void clearLiveScanState() {
+        scanQueue.clear();
+        chunkCandidates.clear();
+        chunkSweepObservations.clear();
+        itemObservations.clear();
+        currentClusters = List.of();
+        currentChunkCandidates = List.of();
+        liveSignalMarkers.clear();
+        recentChunkSignals.clear();
+        currentSignals = List.of();
+        scanCenterX = Integer.MIN_VALUE;
+        scanCenterZ = Integer.MIN_VALUE;
+        scanRadius = -1;
+    }
 
-        // entitiesForRendering contains only entities currently tracked by this client.
-        for (Entity entity : client.level.entitiesForRendering()) {
-            if (!(entity instanceof ItemEntity item) || item.isRemoved() || !item.isAlive()) {
-                continue;
+    private void resetScanQueue() {
+        scanQueue.clear();
+        scanCenterX = Integer.MIN_VALUE;
+        scanCenterZ = Integer.MIN_VALUE;
+        scanRadius = -1;
+    }
+
+    private void rebuildScanQueue(Minecraft client, int centerX, int centerZ, int radius) {
+        scanQueue.clear();
+        List<ChunkPos> chunks = new ArrayList<>((radius * 2 + 1) * (radius * 2 + 1));
+        for (int dz = -radius; dz <= radius; dz++) {
+            for (int dx = -radius; dx <= radius; dx++) chunks.add(new ChunkPos(centerX + dx, centerZ + dz));
+        }
+        chunks.sort(Comparator.comparingLong(pos -> {
+            long dx = (long) pos.x - centerX;
+            long dz = (long) pos.z - centerZ;
+            return dx * dx + dz * dz;
+        }));
+        scanQueue.addAll(chunks);
+        scanCenterX = centerX;
+        scanCenterZ = centerZ;
+        scanRadius = radius;
+        chunksScannedInSweep = 0;
+        scanSweep++;
+    }
+
+    private void scanNextChunkBatch(Minecraft client, long now) {
+        int playerChunkX = client.player.chunkPosition().x;
+        int playerChunkZ = client.player.chunkPosition().z;
+        int radius = scanRadiusChunks.value().intValue();
+        if (scanQueue.isEmpty() || Math.abs(playerChunkX - scanCenterX) > 1
+                || Math.abs(playerChunkZ - scanCenterZ) > 1 || radius != scanRadius) {
+            rebuildScanQueue(client, playerChunkX, playerChunkZ, radius);
+        }
+
+        int budget = chunksPerCycle.value().intValue();
+        for (int i = 0; i < budget && !scanQueue.isEmpty(); i++) {
+            ChunkPos pos = scanQueue.removeFirst();
+            ChunkAccess chunk = client.level.getChunk(pos.x, pos.z, ChunkStatus.FULL, false);
+            if (chunk != null) {
+                ChunkCandidate candidate = analyseChunk(chunk, client, pos.x, pos.z, now);
+                String key = chunkKey(pos.x, pos.z);
+                if (candidate == null || candidate.score < 25) {
+                    chunkCandidates.remove(key);
+                } else {
+                    ObservationState observation = chunkSweepObservations.computeIfAbsent(key, ignored -> new ObservationState());
+                    if (observation.lastSeen == scanSweep - 1) observation.consecutiveScans++;
+                    else observation.consecutiveScans = 1;
+                    observation.lastSeen = scanSweep;
+                    int persistenceBonus = Math.min(8, Math.max(0, observation.consecutiveScans - 1) * 3);
+                    candidate = candidate.withScore(Math.min(100, candidate.score + persistenceBonus),
+                            observation.consecutiveScans, scanSweep);
+                    ChunkCandidate old = chunkCandidates.put(key, candidate);
+                    recordChunkCandidate(candidate, old, now);
+                }
             }
+            chunksScannedInSweep++;
+        }
 
+        if (scanQueue.isEmpty()) {
+            int lastCompletedSweep = scanSweep;
+            chunkCandidates.entrySet().removeIf(entry -> entry.getValue().lastSeenSweep < lastCompletedSweep - 1);
+            chunkSweepObservations.entrySet().removeIf(entry -> entry.getValue().lastSeen < lastCompletedSweep - 2);
+            currentChunkCandidates = chunkCandidates.values().stream()
+                    .sorted(Comparator.comparingInt(ChunkCandidate::score).reversed())
+                    .limit(128)
+                    .toList();
+        } else {
+            currentChunkCandidates = chunkCandidates.values().stream()
+                    .sorted(Comparator.comparingInt(ChunkCandidate::score).reversed())
+                    .limit(128)
+                    .toList();
+        }
+    }
+
+    private ChunkCandidate analyseChunk(ChunkAccess chunk, Minecraft client, int chunkX, int chunkZ, long now) {
+        ChunkStats stats = new ChunkStats(chunkX, chunkZ);
+        if (blockPatternScanner.value() || storageDetector.value()) {
+            chunk.findBlocks(state -> isInterestingBlock(state.getBlock()), (pos, state) -> {
+                if (ignoreOwnActions.value() && isLocallyPlaced(pos)) return;
+                Block block = state.getBlock();
+                SignalType signalType = classifyBlock(block);
+                // Keep the two scan switches independent: disabling the storage detector must
+                // not keep storage blocks active through the general block-pattern scanner.
+                if (signalType == SignalType.STORAGE && !storageDetector.value()) return;
+                if (signalType != SignalType.STORAGE && !blockPatternScanner.value()) return;
+                int surfaceY = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, pos.getX() & 15, pos.getZ() & 15);
+                int depth = BaseScoutScoring.depthBelowSurface(surfaceY, pos.getY());
+                stats.add(pos.immutable(), block, signalType, depth);
+            });
+        }
+        if (stats.totalSignals == 0) return null;
+
+        boolean hasStructureMetadata = !chunk.getAllStarts().isEmpty();
+        boolean hasStructureReferences = chunk.getAllReferences().values().stream().anyMatch(set -> !set.isEmpty());
+        int recentEvents = countRecentEventsInChunk(chunkX, chunkZ, now);
+        int rawScore = calculateChunkScore(stats, hasStructureMetadata, hasStructureReferences, recentEvents);
+        if (rawScore < 25) return null;
+
+        BlockPos focus = stats.focusPosition(client.player.blockPosition());
+        String provenance = hasStructureMetadata
+                ? "Weltgenerierungs-Metadaten in der Nähe (Blockherkunft unbekannt)"
+                : hasStructureReferences
+                    ? "Referenz zu möglicher Weltgenerierungsstruktur (Blockherkunft unbekannt)"
+                    : stats.buildingTypes.size() >= 3 && stats.storage >= 2 && stats.averageDepth() >= 6.0
+                        ? "spielergebautes Muster möglich (heuristisch)"
+                        : "Herkunft unklar";
+        String detail = "Container/Technik=" + stats.storage + ", Werkbänke=" + stats.utilities
+                + ", Redstone=" + stats.redstone + ", Wertblöcke=" + stats.valuable
+                + " (seltene=" + stats.rareValuable + "), Baumaterial=" + stats.building
+                + ", Baustofftypen=" + stats.buildingTypes.size()
+                + ", mittlere Tiefe=" + Math.round(stats.averageDepth())
+                + ", Tiefe seltener Wertblöcke=" + Math.round(stats.averageRareValuableDepth())
+                + " Blöcke, empfangene Interaktionsereignisse=" + recentEvents + ", " + provenance;
+        return new ChunkCandidate(chunkX, chunkZ, focus.getX(), focus.getY(), focus.getZ(),
+                rawScore, stats.totalSignals, stats.storage, stats.valuable, detail,
+                hasStructureMetadata || hasStructureReferences, now, scanSweep);
+    }
+
+    /** Evidence score, not a probability. It weighs block type, depth and context. */
+    private int calculateChunkScore(ChunkStats stats, boolean structureMetadata,
+                                    boolean structureReferences, int recentEvents) {
+        return BaseScoutScoring.chunkScore(stats.storage, stats.utilities, stats.redstone,
+                stats.valuable, stats.rareValuable, stats.building, stats.buildingTypes.size(),
+                stats.averageDepth(), stats.averageRareValuableDepth(),
+                structureMetadata, structureReferences, recentEvents);
+    }
+
+    private int countRecentEventsInChunk(int chunkX, int chunkZ, long now) {
+        int count = 0;
+        for (SignalMarker marker : recentChunkSignals.values()) {
+            if (now - marker.timestamp <= CHUNK_EVENT_EVIDENCE_LIFETIME_MS
+                    && Math.floorDiv(marker.x, 16) == chunkX
+                    && Math.floorDiv(marker.z, 16) == chunkZ) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean isInterestingBlock(Block block) {
+        return classifyBlock(block) != SignalType.NONE;
+    }
+
+    private static SignalType classifyBlock(Block block) {
+        String path = BuiltInRegistries.BLOCK.getKey(block).getPath();
+        if (BaseScoutScoring.isIgnoredNaturalTerrainPath(path)) return SignalType.NONE;
+
+        if (path.equals("chest") || path.equals("trapped_chest") || path.equals("ender_chest")
+                || path.equals("barrel") || path.contains("shulker_box") || path.equals("hopper")
+                || path.equals("furnace") || path.equals("blast_furnace") || path.equals("smoker")
+                || path.equals("dispenser") || path.equals("dropper") || path.equals("brewing_stand")
+                || path.equals("crafter")) return SignalType.STORAGE;
+
+        if (path.equals("diamond_block") || path.equals("emerald_block") || path.equals("netherite_block")
+                || path.equals("beacon") || path.equals("gold_block") || path.equals("iron_block")
+                || path.equals("copper_block")) return SignalType.VALUABLE;
+
+        if (path.equals("piston") || path.equals("sticky_piston") || path.equals("observer")
+                || path.equals("redstone_wire") || path.equals("repeater") || path.equals("comparator")
+                || path.equals("lever") || path.equals("redstone_block") || path.equals("redstone_torch")
+                || path.equals("target") || path.equals("daylight_detector") || path.equals("redstone_lamp")
+                || path.equals("tripwire_hook") || path.equals("tripwire")) return SignalType.REDSTONE;
+
+        if (path.equals("crafting_table") || path.equals("enchanting_table") || path.equals("anvil")
+                || path.equals("grindstone") || path.equals("smithing_table") || path.equals("cartography_table")
+                || path.equals("fletching_table") || path.equals("loom") || path.equals("stonecutter")
+                || path.equals("lectern")) return SignalType.UTILITY;
+
+        // Registry identifiers are language-independent and cover dye/wood variants.
+        if (path.contains("_concrete") || path.contains("_terracotta") || path.contains("_wool")
+                || path.contains("_stained_glass") || path.contains("_planks") || path.contains("_bricks")
+                || path.equals("bricks") || path.contains("_tiles") || path.contains("_stairs")
+                || path.contains("_slab") || path.contains("_fence") || path.contains("_door")
+                || path.contains("_trapdoor") || path.contains("_wall") || path.contains("_glass")
+                || path.equals("glass") || path.equals("glass_pane") || path.contains("_carpet")
+                || path.contains("_bed") || path.contains("_banner") || path.contains("_sign")
+                || path.contains("_rail") || path.equals("rail") || path.equals("ladder")
+                || path.equals("scaffolding") || path.equals("iron_bars") || path.equals("chain")
+                || path.contains("lantern") || path.contains("torch") || path.equals("cobblestone")
+                || path.equals("mossy_cobblestone")) return SignalType.BUILDING;
+
+        return SignalType.NONE;
+    }
+
+    private static boolean isRareValuableBlock(Block block) {
+        String path = BuiltInRegistries.BLOCK.getKey(block).getPath();
+        return path.equals("diamond_block") || path.equals("emerald_block")
+                || path.equals("netherite_block") || path.equals("beacon");
+    }
+
+    private void recordChunkCandidate(ChunkCandidate candidate, ChunkCandidate previous, long now) {
+        String key = "chunk:" + chunkKey(candidate.chunkX, candidate.chunkZ);
+        int priorScore = previous == null ? 0 : previous.score;
+        recordHistory(key, "CHUNK-CANDIDATE", candidate.x, candidate.y, candidate.z,
+                candidate.signalCount, candidate.valuable + candidate.storage, candidate.detail,
+                candidate.score, now, false);
+        if (priorScore < alertThreshold.value().intValue() && candidate.score >= alertThreshold.value().intValue()) {
+            showNotification("Base Scout: auffälliger Chunk " + candidate.chunkX + " / " + candidate.chunkZ
+                    + " – Score " + candidate.score + "/100", now);
+            saveHistory();
+        }
+    }
+
+    private void scanItemClusters(Minecraft client, long now) {
+        int chunkRadius = scanRadiusChunks.value().intValue();
+        int playerChunkX = client.player.chunkPosition().x;
+        int playerChunkZ = client.player.chunkPosition().z;
+        Map<ClusterKey, ClusterAccumulator> accumulators = new HashMap<>();
+        for (Entity entity : client.level.entitiesForRendering()) {
+            if (!(entity instanceof ItemEntity item) || item.isRemoved() || !item.isAlive()) continue;
+            if (ignoreOwnActions.value() && isOwnDrop(item, client, now)) continue;
             int blockX = (int) Math.floor(item.getX());
             int blockY = (int) Math.floor(item.getY());
             int blockZ = (int) Math.floor(item.getZ());
-            int chunkX = blockX >> 4;
-            int chunkZ = blockZ >> 4;
-            if (Math.abs(chunkX - playerChunkX) > chunkRadius
-                    || Math.abs(chunkZ - playerChunkZ) > chunkRadius) {
-                continue;
-            }
-
-            ClusterKey key = new ClusterKey(
-                    Math.floorDiv(blockX, CLUSTER_EDGE),
-                    Math.floorDiv(blockY, CLUSTER_EDGE),
-                    Math.floorDiv(blockZ, CLUSTER_EDGE)
-            );
+            if (Math.abs((blockX >> 4) - playerChunkX) > chunkRadius
+                    || Math.abs((blockZ >> 4) - playerChunkZ) > chunkRadius) continue;
+            ClusterKey key = new ClusterKey(Math.floorDiv(blockX, CLUSTER_EDGE),
+                    Math.floorDiv(blockY, CLUSTER_EDGE), Math.floorDiv(blockZ, CLUSTER_EDGE));
             accumulators.computeIfAbsent(key, ClusterAccumulator::new).add(item);
         }
 
         int minEntities = minimumItemEntities.value().intValue();
         int minItems = minimumItemCount.value().intValue();
         List<ItemCluster> found = new ArrayList<>();
-        long now = System.currentTimeMillis();
         long observationWindow = Math.max(15_000L, intervalInTicks() * 100L);
-        observations.entrySet().removeIf(entry -> now - entry.getValue().lastSeen > observationWindow * 2L);
-
-        boolean historyChanged = false;
+        itemObservations.entrySet().removeIf(entry -> now - entry.getValue().lastSeen > observationWindow * 2L);
         for (ClusterAccumulator accumulator : accumulators.values()) {
-            // Either many separate drops OR a large aggregate stack is a local activity hint.
-            if (accumulator.entityCount < minEntities && accumulator.totalItems < minItems) {
-                continue;
+            if (accumulator.entityCount < minEntities && accumulator.totalItems < minItems) continue;
+            ObservationState observation = itemObservations.computeIfAbsent(accumulator.key, key -> new ObservationState());
+            boolean sameObservationWindow = now - observation.lastSeen <= observationWindow;
+            observation.consecutiveScans = sameObservationWindow ? observation.consecutiveScans + 1 : 1;
+            if (!sameObservationWindow) {
+                observation.growthScans = 0;
+            } else if (accumulator.totalItems > observation.lastItemTotal) {
+                observation.growthScans++;
+            } else if (accumulator.totalItems < observation.lastItemTotal) {
+                observation.growthScans = 0;
             }
-
-            ObservationState observation = observations.computeIfAbsent(accumulator.key, key -> new ObservationState());
-            if (now - observation.lastSeen <= observationWindow) {
-                observation.consecutiveScans++;
-            } else {
-                observation.consecutiveScans = 1;
-            }
+            observation.lastItemTotal = accumulator.totalItems;
             observation.lastSeen = now;
-
-            ItemCluster cluster = accumulator.toCluster(minEntities, minItems, observation.consecutiveScans);
+            ItemCluster cluster = accumulator.toCluster(client, observation.consecutiveScans, observation.growthScans);
             found.add(cluster);
             String key = "items:" + accumulator.key.x + ":" + accumulator.key.y + ":" + accumulator.key.z;
             HistoryEntry previous = history.get(key);
             int previousScore = previous == null ? 0 : previous.score;
-            String evidence = "Drops=" + cluster.entityCount + ", Items=" + cluster.totalItems
-                    + ", Itemtypen=" + cluster.itemTypes + ", aufeinanderfolgende Scans="
-                    + observation.consecutiveScans;
             recordHistory(key, "ITEM-CLUSTER", cluster.centerX, cluster.centerY, cluster.centerZ,
-                    cluster.entityCount, cluster.totalItems, evidence, cluster.score, now, false);
-            historyChanged = true;
-
-            if (previousScore < alertThreshold.value().intValue()
-                    && cluster.score >= alertThreshold.value().intValue()) {
-                showNotification("Base Scout: auffälliger Item-Cluster " + cluster.score
-                        + "/100 bei " + cluster.centerX + " / " + cluster.centerY + " / " + cluster.centerZ,
-                        now);
+                    cluster.entityCount, cluster.totalItems,
+                    "Item-Entities=" + cluster.entityCount + ", Gesamtmenge=" + cluster.totalItems + ", Typen=" + cluster.itemTypes
+                            + ", seltene Items=" + cluster.valuableItems + ", Farm-Drops=" + cluster.farmDropItems
+                            + ", Tiefe=" + cluster.depth + ", Wachstums-Scans=" + cluster.growthScans
+                            + ", möglicher Farm-/Drop-Cluster (heuristisch)",
+                    cluster.score, now, false);
+            if (previousScore < alertThreshold.value().intValue() && cluster.score >= alertThreshold.value().intValue()) {
+                showNotification("Base Scout: auffälliger Item-Cluster " + cluster.score + "/100 bei "
+                        + cluster.centerX + " / " + cluster.centerY + " / " + cluster.centerZ, now);
+                saveHistory();
             }
         }
-
         found.sort(Comparator.comparingInt(ItemCluster::score).reversed()
                 .thenComparing(Comparator.comparingInt(ItemCluster::entityCount).reversed()));
         currentClusters = List.copyOf(found);
-        pruneHistory(now);
-        if (historyChanged) saveHistory();
+    }
+
+    private boolean isOwnDrop(ItemEntity item, Minecraft client, long now) {
+        if (client.player != null && item.getOwner() == client.player) return true;
+        Vec3 position = item.position();
+        // The owner reference is the primary signal. This short, tight spatial fallback covers
+        // servers that omit an owner on the item entity without hiding unrelated nearby loot.
+        return recentLocalDrops.stream().anyMatch(drop -> now - drop.timestamp <= LOCAL_DROP_SUPPRESSION_MS
+                && BaseScoutScoring.isWithinLocalDropSuppression(
+                        drop.position.x - position.x, drop.position.y - position.y, drop.position.z - position.z));
+    }
+
+    private boolean isLocallyPlaced(BlockPos pos) {
+        Long timestamp = locallyPlacedBlocks.get(pos);
+        return timestamp != null;
+    }
+
+    /** Called by the client game-mode mixin after a block placement changed a target block. */
+    public static void recordLocalPlace(BlockPos pos) {
+        BaseScoutModule current = instance;
+        if (current == null || pos == null) return;
+        current.locallyPlacedBlocks.put(pos.immutable(), System.currentTimeMillis());
+        while (current.locallyPlacedBlocks.size() > MAX_LOCAL_PLACEMENT_MARKERS) {
+            BlockPos oldest = current.locallyPlacedBlocks.keySet().iterator().next();
+            current.locallyPlacedBlocks.remove(oldest);
+        }
+    }
+
+    /** Called before a local player drop; it suppresses nearby unowned item entities briefly. */
+    public static void recordLocalDrop(double x, double y, double z) {
+        BaseScoutModule current = instance;
+        if (current == null) return;
+        current.recentLocalDrops.add(new LocalDrop(new Vec3(x, y, z), System.currentTimeMillis()));
+        if (current.recentLocalDrops.size() > 64) current.recentLocalDrops.remove(0);
     }
 
     private void renderMarkers() {
-        if (!active || !showMarkers.value()) return;
+        if (!active || !showMarkers.value() || !isAllowedWorld(Minecraft.getInstance())) return;
         int color = selectedMarkerColor();
         int fill = withAlpha(color, markerFillOpacity.value().intValue());
         float width = markerLineWidth.value().floatValue();
         String style = markerStyle.value();
+        boolean throughWalls = markersThroughWalls.value();
 
         if (!"Nur Chunk".equals(style)) {
-            for (ItemCluster cluster : currentClusters) {
-                Gizmos.cuboid(cluster.bounds, GizmoStyle.strokeAndFill(color, width, fill));
+            for (ChunkCandidate candidate : currentChunkCandidates) {
+                AABB point = new AABB(candidate.x - 0.65, candidate.y - 0.65, candidate.z - 0.65,
+                        candidate.x + 0.65, candidate.y + 0.65, candidate.z + 0.65);
+                GizmoProperties properties = Gizmos.cuboid(point, GizmoStyle.strokeAndFill(color, width, fill));
+                if (throughWalls) properties.setAlwaysOnTop();
                 if (markerPillar.value()) {
-                    AABB pillar = new AABB(
-                            cluster.centerX + 0.36, cluster.centerY, cluster.centerZ + 0.36,
-                            cluster.centerX + 0.64, cluster.centerY + 12.0, cluster.centerZ + 0.64
-                    );
-                    Gizmos.cuboid(pillar, GizmoStyle.strokeAndFill(color, Math.max(1.0F, width - 0.5F), fill));
+                    AABB pillar = new AABB(candidate.x + 0.36, candidate.y, candidate.z + 0.36,
+                            candidate.x + 0.64, candidate.y + 18.0, candidate.z + 0.64);
+                    GizmoProperties pillarProperties = Gizmos.cuboid(pillar,
+                            GizmoStyle.strokeAndFill(color, Math.max(1.0F, width - 0.5F), fill));
+                    if (throughWalls) pillarProperties.setAlwaysOnTop();
                 }
+                Gizmos.billboardTextOverBlock("Base? " + candidate.score + "/100",
+                        new BlockPos(candidate.x, candidate.y, candidate.z), 0, color, 0.8F);
+            }
+            for (ItemCluster cluster : currentClusters) {
+                GizmoProperties properties = Gizmos.cuboid(cluster.bounds, GizmoStyle.strokeAndFill(color, width, fill));
+                if (throughWalls) properties.setAlwaysOnTop();
             }
             for (SignalMarker marker : currentSignals) {
-                AABB point = new AABB(marker.x - 0.65, marker.y - 0.65, marker.z - 0.65,
-                        marker.x + 0.65, marker.y + 0.65, marker.z + 0.65);
-                Gizmos.cuboid(point, GizmoStyle.strokeAndFill(color, width, fill));
-                if (markerPillar.value()) {
-                    AABB pillar = new AABB(marker.x + 0.36, marker.y, marker.z + 0.36,
-                            marker.x + 0.64, marker.y + 12.0, marker.z + 0.64);
-                    Gizmos.cuboid(pillar, GizmoStyle.strokeAndFill(color, Math.max(1.0F, width - 0.5F), fill));
-                }
+                AABB point = new AABB(marker.x - 0.55, marker.y - 0.55, marker.z - 0.55,
+                        marker.x + 0.55, marker.y + 0.55, marker.z + 0.55);
+                GizmoProperties properties = Gizmos.cuboid(point, GizmoStyle.strokeAndFill(color, width, fill));
+                if (throughWalls) properties.setAlwaysOnTop();
             }
         }
-
         if (!"Nur Position".equals(style)) {
-            for (ItemCluster cluster : currentClusters) {
-                renderChunkOutline(cluster.centerX, cluster.centerY, cluster.centerZ, color, width);
-            }
-            for (SignalMarker marker : currentSignals) {
-                renderChunkOutline(marker.x, marker.y, marker.z, color, width);
-            }
+            for (ChunkCandidate candidate : currentChunkCandidates) renderChunkOutline(candidate.chunkX, candidate.chunkZ, candidate.y, color, width, throughWalls);
+            for (ItemCluster cluster : currentClusters) renderChunkOutline(Math.floorDiv(cluster.centerX, 16), Math.floorDiv(cluster.centerZ, 16), cluster.centerY, color, width, throughWalls);
         }
     }
 
-    private void renderChunkOutline(int blockX, int blockY, int blockZ, int color, float width) {
-        int chunkX = Math.floorDiv(blockX, 16);
-        int chunkZ = Math.floorDiv(blockZ, 16);
-        double y = blockY + 0.04;
-        AABB outline = new AABB(chunkX * 16.0 + 0.04, y, chunkZ * 16.0 + 0.04,
-                chunkX * 16.0 + 15.96, y + 0.025, chunkZ * 16.0 + 15.96);
-        Gizmos.cuboid(outline, GizmoStyle.stroke(color, width));
+    private void renderChunkOutline(int chunkX, int chunkZ, int y, int color, float width, boolean throughWalls) {
+        double baseY = y + 0.05;
+        AABB outline = new AABB(chunkX * 16.0 + 0.04, baseY, chunkZ * 16.0 + 0.04,
+                chunkX * 16.0 + 15.96, baseY + 0.03, chunkZ * 16.0 + 15.96);
+        GizmoProperties properties = Gizmos.cuboid(outline, GizmoStyle.stroke(color, width));
+        if (throughWalls) properties.setAlwaysOnTop();
     }
 
     private int selectedMarkerColor() {
@@ -369,11 +594,10 @@ public final class BaseScoutModule implements ClientModule {
     }
 
     private static int withAlpha(int argb, int opacityPercent) {
-        int alpha = Math.max(5, Math.min(80, opacityPercent)) * 255 / 100;
+        int alpha = Math.max(5, Math.min(85, opacityPercent)) * 255 / 100;
         return (alpha << 24) | (argb & 0x00FFFFFF);
     }
 
-    /** Invoked before the SoundEngine applies volume/attenuation/start decisions. */
     public static void captureSound(SoundInstance sound) {
         BaseScoutModule current = instance;
         if (current == null || !current.active || !current.redstoneSoundScanner.value()) return;
@@ -384,34 +608,77 @@ public final class BaseScoutModule implements ClientModule {
         if (sound == null || sound.isRelative()) return;
         Identifier id = sound.getIdentifier();
         if (id == null) return;
-
         String path = id.getPath().toLowerCase(Locale.ROOT);
         String label;
         if (path.contains("piston")) {
             if (!pistonSounds.value()) return;
-            label = "Piston-Sound: " + path;
+            label = "Piston: " + path;
         } else if (path.contains("lever") || path.contains("button") || path.contains("pressure_plate")) {
             if (!switchSounds.value()) return;
-            label = "Schalter-Sound: " + path;
+            label = "Schalter: " + path;
         } else if (path.contains("dispenser") || path.contains("dropper") || path.contains("observer")
                 || path.contains("repeater") || path.contains("comparator") || path.contains("redstone_torch")) {
             if (!deviceSounds.value()) return;
-            label = "Redstone-Sound: " + path;
-        } else {
-            return;
-        }
-
-        registerSignal("sound:" + id + ":" + coarse(sound.getX()) + ":" + coarse(sound.getY())
-                        + ":" + coarse(sound.getZ()),
+            label = "Redstone: " + path;
+        } else return;
+        registerSignal("sound:" + id + ":" + coarse(sound.getX()) + ":" + coarse(sound.getY()) + ":" + coarse(sound.getZ()),
                 "REDSTONE-SOUND", label, sound.getX(), sound.getY(), sound.getZ(), 45, 2_500L);
     }
 
-    /** Called at ClientPacketListener.handleBlockEvent HEAD, before the event animation/audio path. */
     public static void captureBlockEvent(BlockPos pos, Block block, int eventType, int eventData) {
         BaseScoutModule current = instance;
-        if (current == null || !current.active || !current.blockEventScanner.value()
-                || pos == null || block == null) return;
+        if (current == null || !current.active || !current.blockEventScanner.value() || pos == null || block == null) return;
         current.handleBlockEvent(pos, block, eventType, eventData);
+    }
+
+    /** Capture a block update packet before vanilla applies the received state. */
+    public static void captureBlockUpdate(BlockPos pos, BlockState receivedState) {
+        BaseScoutModule current = instance;
+        Minecraft client = Minecraft.getInstance();
+        if (current == null || !current.active || !current.blockStateUpdateScanner.value()
+                || client.level == null || pos == null || receivedState == null
+                || !current.isAllowedWorld(client)) return;
+        BlockState previousState = client.level.getBlockState(pos);
+        if (previousState.equals(receivedState)) return;
+        current.handleBlockStateUpdate(pos, previousState, receivedState);
+    }
+
+    private void handleBlockStateUpdate(BlockPos pos, BlockState before, BlockState after) {
+        String beforePath = BuiltInRegistries.BLOCK.getKey(before.getBlock()).getPath();
+        String afterPath = BuiltInRegistries.BLOCK.getKey(after.getBlock()).getPath();
+        String path = afterPath;
+        if (!isRedstoneOrStorageEventPath(path) && !isRedstoneOrStorageEventPath(beforePath)) return;
+        if (path.equals("air")) path = beforePath;
+
+        String label;
+        int score;
+        if (path.contains("piston")) {
+            if (!pistonBlockEvents.value()) return;
+            label = "Piston-Zustandsupdate";
+            score = 58;
+        } else if (path.contains("chest") || path.contains("barrel") || path.contains("shulker_box")) {
+            if (!containerBlockEvents.value()) return;
+            label = "Container-Zustandsupdate";
+            score = 42;
+        } else if (path.contains("lever") || path.contains("button") || path.contains("pressure_plate")) {
+            if (!switchSounds.value()) return;
+            label = "Schalter-Zustandsupdate";
+            score = 38;
+        } else {
+            if (!deviceSounds.value()) return;
+            label = "Redstone-Zustandsupdate";
+            score = 40;
+        }
+        registerSignal("state:" + path + ":" + pos.getX() + ":" + pos.getY() + ":" + pos.getZ(),
+                "BLOCK-STATE-UPDATE", label + " (" + path + ")", pos.getX(), pos.getY(), pos.getZ(), score, 1_500L);
+    }
+
+    private static boolean isRedstoneOrStorageEventPath(String path) {
+        return path.contains("piston") || path.contains("lever") || path.contains("button")
+                || path.contains("pressure_plate") || path.contains("redstone") || path.contains("repeater")
+                || path.contains("comparator") || path.contains("observer") || path.contains("dispenser")
+                || path.contains("dropper") || path.contains("chest") || path.contains("barrel")
+                || path.contains("shulker_box");
     }
 
     private void handleBlockEvent(BlockPos pos, Block block, int eventType, int eventData) {
@@ -425,38 +692,40 @@ public final class BaseScoutModule implements ClientModule {
             type = "PISTON-EVENT";
             signalScore = 60;
         } else if (block == Blocks.CHEST || block == Blocks.TRAPPED_CHEST || block == Blocks.ENDER_CHEST
-                || block == Blocks.SHULKER_BOX || block == Blocks.BARREL
-                || blockName.contains("shulker_box")) {
+                || block == Blocks.SHULKER_BOX || block == Blocks.BARREL || blockName.contains("shulker_box")) {
             if (!containerBlockEvents.value()) return;
             label = "Container-Blockevent";
             type = "CONTAINER-EVENT";
             signalScore = 42;
-        } else {
-            return;
-        }
-
+        } else return;
         registerSignal("block-event:" + blockName + ":" + pos.getX() + ":" + pos.getY() + ":" + pos.getZ(),
                 type, label + " (Typ " + eventType + ", Daten " + eventData + ")",
                 pos.getX(), pos.getY(), pos.getZ(), signalScore, 2_000L);
     }
 
-    private void registerSignal(String key, String type, String label,
-                                double px, double py, double pz, int score, long cooldownMs) {
+    private void registerSignal(String key, String type, String label, double px, double py, double pz, int score, long cooldownMs) {
         Minecraft client = Minecraft.getInstance();
-        if (client.player == null || client.level == null) return;
+        if (client.player == null || client.level == null || !isAllowedWorld(client)) return;
         double dx = px - client.player.getX();
         double dy = py - client.player.getY();
         double dz = pz - client.player.getZ();
-        // This is a local display/rate-limit guard, not an expanded receive radius.
-        if ((dx * dx + dy * dy + dz * dz) > (96.0 * 96.0)) return;
-
+        if (dx * dx + dy * dy + dz * dz > 96.0 * 96.0) return;
         int x = (int) Math.floor(px);
         int y = (int) Math.floor(py);
         int z = (int) Math.floor(pz);
         long now = System.currentTimeMillis();
-        recentAlerts.entrySet().removeIf(entry -> now - entry.getValue() > 20_000L);
         long lastAlert = recentAlerts.getOrDefault(key, 0L);
-        liveSignalMarkers.put(key, new SignalMarker(x, y, z, now));
+        SignalMarker marker = new SignalMarker(x, y, z, now);
+        liveSignalMarkers.put(key, marker);
+        recentChunkSignals.put(key, marker);
+        // Bound memory use even if a busy redstone area produces many distinct events.
+        if (recentChunkSignals.size() > 4096) {
+            var iterator = recentChunkSignals.keySet().iterator();
+            for (int removed = 0; removed < 1024 && iterator.hasNext(); removed++) {
+                iterator.next();
+                iterator.remove();
+            }
+        }
         if (now - lastAlert < cooldownMs) {
             currentSignals = List.copyOf(liveSignalMarkers.values());
             return;
@@ -467,9 +736,8 @@ public final class BaseScoutModule implements ClientModule {
         showNotification("Base Scout: " + label + " bei " + x + " / " + y + " / " + z, now);
     }
 
-    private static int coarse(double value) {
-        return Math.floorDiv((int) Math.floor(value), 2);
-    }
+    private static int coarse(double value) { return Math.floorDiv((int) Math.floor(value), 2); }
+    private static String chunkKey(int x, int z) { return x + ":" + z; }
 
     private void recordHistory(String key, String type, int x, int y, int z,
                                int count, int total, String detail, int score, long now, boolean persist) {
@@ -489,36 +757,30 @@ public final class BaseScoutModule implements ClientModule {
         long cutoff = now - historyDays.value().longValue() * MILLIS_PER_DAY;
         history.values().removeIf(entry -> entry.timestamp < cutoff);
         int max = maximumHistory.value().intValue();
-        while (history.size() > max) {
-            String oldest = history.keySet().iterator().next();
-            history.remove(oldest);
-        }
+        while (history.size() > max) history.remove(history.keySet().iterator().next());
     }
 
-    private void openHistory() {
-        Minecraft.getInstance().gui.setScreen(new BaseScoutHistoryScreen(this));
-    }
+    private void openHistory() { Minecraft.getInstance().gui.setScreen(new BaseScoutHistoryScreen(this)); }
 
     public List<String> historyLines() {
         pruneHistory(System.currentTimeMillis());
         saveHistory();
-        return history.values().stream()
-                .sorted(Comparator.comparingLong((HistoryEntry entry) -> entry.timestamp).reversed())
-                .map(entry -> {
-                    String score = entry.score > 0 ? "  Signal " + entry.score + "/100" : "";
-                    String itemStats = "ITEM-CLUSTER".equals(entry.type)
-                            ? "  " + entry.count + " Drops / " + entry.total + " Items" : "";
-                    return entry.type + "  " + entry.x + " / " + entry.y + " / " + entry.z
-                            + itemStats + score + "  •  " + entry.detail;
-                })
+        return history.values().stream().sorted(Comparator.comparingLong((HistoryEntry entry) -> entry.timestamp).reversed())
+                .map(entry -> entry.type + "  " + entry.x + " / " + entry.y + " / " + entry.z
+                        + (entry.count > 1 ? "  " + entry.count + " Signale / " + entry.total + " Zusatzwerte" : "")
+                        + (entry.score > 0 ? "  Score " + entry.score + "/100" : "") + "  •  " + entry.detail)
                 .toList();
     }
 
     public void clearHistory() {
         history.clear();
-        observations.clear();
-        liveSignalMarkers.clear();
+        itemObservations.clear();
+        chunkSweepObservations.clear();
+        chunkCandidates.clear();
         currentClusters = List.of();
+        currentChunkCandidates = List.of();
+        liveSignalMarkers.clear();
+        recentChunkSignals.clear();
         currentSignals = List.of();
         saveHistory();
         showNotification("Base Scout: Fundhistorie gelöscht", System.currentTimeMillis());
@@ -537,12 +799,9 @@ public final class BaseScoutModule implements ClientModule {
                 if (parts.length < 9) continue;
                 int score = parts.length >= 10 ? Integer.parseInt(parts[8]) : 0;
                 long timestamp = Long.parseLong(parts.length >= 10 ? parts[9] : parts[8]);
-                HistoryEntry entry = new HistoryEntry(
-                        parts[0], parts[1], Integer.parseInt(parts[2]), Integer.parseInt(parts[3]),
-                        Integer.parseInt(parts[4]), Integer.parseInt(parts[5]), Integer.parseInt(parts[6]),
-                        parts[7], score, timestamp
-                );
-                history.put(entry.key, entry);
+                history.put(parts[0], new HistoryEntry(parts[0], parts[1], Integer.parseInt(parts[2]),
+                        Integer.parseInt(parts[3]), Integer.parseInt(parts[4]), Integer.parseInt(parts[5]),
+                        Integer.parseInt(parts[6]), parts[7], score, timestamp));
             }
         } catch (Exception exception) {
             NovaClient.LOGGER.warning("Could not load Base Scout history: " + exception.getMessage());
@@ -556,46 +815,107 @@ public final class BaseScoutModule implements ClientModule {
         int index = 0;
         for (HistoryEntry entry : history.values()) {
             String detail = entry.detail.replace('|', '/').replace('\n', ' ');
-            properties.setProperty("entry." + index++, String.join("|",
-                    entry.key, entry.type, Integer.toString(entry.x), Integer.toString(entry.y),
-                    Integer.toString(entry.z), Integer.toString(entry.count), Integer.toString(entry.total),
-                    detail, Integer.toString(entry.score), Long.toString(entry.timestamp)));
+            properties.setProperty("entry." + index++, String.join("|", entry.key, entry.type,
+                    Integer.toString(entry.x), Integer.toString(entry.y), Integer.toString(entry.z),
+                    Integer.toString(entry.count), Integer.toString(entry.total), detail,
+                    Integer.toString(entry.score), Long.toString(entry.timestamp)));
         }
         try {
             Files.createDirectories(historyFile.getParent());
-            try (OutputStream output = Files.newOutputStream(historyFile)) {
-                properties.store(output, "Nova Client Base Scout local history");
-            }
+            try (OutputStream output = Files.newOutputStream(historyFile)) { properties.store(output, "Nova Client Base Scout local history"); }
         } catch (IOException exception) {
             NovaClient.LOGGER.warning("Could not save Base Scout history: " + exception.getMessage());
         }
     }
 
-    public int historyCount() {
-        return history.size();
-    }
-
-    public int currentClusterCount() {
-        return currentClusters.size();
-    }
-
-    public static String globalHudNotification() {
-        BaseScoutModule current = instance;
-        return current == null ? "" : current.hudNotification();
-    }
-
-    public static String globalHudStatus() {
-        BaseScoutModule current = instance;
-        return current == null ? "" : current.hudStatus();
-    }
-
-    public String hudNotification() {
-        return System.currentTimeMillis() < notificationUntil ? notification : "";
-    }
-
+    public int historyCount() { return history.size(); }
+    public int currentClusterCount() { return currentClusters.size() + currentChunkCandidates.size(); }
+    public static String globalHudNotification() { BaseScoutModule current = instance; return current == null ? "" : current.hudNotification(); }
+    public static String globalHudStatus() { BaseScoutModule current = instance; return current == null ? "" : current.hudStatus(); }
+    public String hudNotification() { return System.currentTimeMillis() < notificationUntil ? notification : ""; }
     public String hudStatus() {
-        return active ? "BASE SCOUT  •  Cluster: " + currentClusters.size()
-                + "  •  Signale: " + currentSignals.size() + "  •  Verlauf: " + history.size() : "";
+        return active ? "BASE SCOUT • Chunk-Funde: " + currentChunkCandidates.size() + " • Item-Cluster: "
+                + currentClusters.size() + " • Verlauf: " + history.size() : "";
+    }
+
+    private enum SignalType { NONE, STORAGE, VALUABLE, REDSTONE, UTILITY, BUILDING }
+    private record LocalDrop(Vec3 position, long timestamp) { }
+    private static final class ObservationState {
+        private int consecutiveScans;
+        private int growthScans;
+        private int lastItemTotal;
+        private long lastSeen;
+    }
+    private record ClusterKey(int x, int y, int z) { }
+    private record ItemCluster(int centerX, int centerY, int centerZ, int entityCount, int totalItems,
+                               int itemTypes, int valuableItems, int farmDropItems, int depth,
+                               int growthScans, int score, AABB bounds) { }
+    private record SignalMarker(int x, int y, int z, long timestamp) { }
+    private record ChunkCandidate(int chunkX, int chunkZ, int x, int y, int z, int score,
+                                  int signalCount, int storage, int valuable, String detail,
+                                  boolean structureMetadata, long timestamp, int lastSeenSweep) {
+        ChunkCandidate withScore(int newScore, int observations, int sweep) {
+            return new ChunkCandidate(chunkX, chunkZ, x, y, z, newScore, signalCount, storage, valuable,
+                    detail + ", Beobachtungen=" + observations, structureMetadata, timestamp, sweep);
+        }
+    }
+
+    private static final class ChunkStats {
+        private final int chunkX;
+        private final int chunkZ;
+        private int storage;
+        private int utilities;
+        private int redstone;
+        private int valuable;
+        private int rareValuable;
+        private int building;
+        private int totalSignals;
+        private long depthTotal;
+        private int depthCount;
+        private long rareValuableDepthTotal;
+        private int rareValuableDepthCount;
+        private final Set<Block> buildingTypes = new HashSet<>();
+        private final List<BlockPos> positions = new ArrayList<>();
+        private BlockPos bestPosition;
+        private int bestPriority = -1;
+
+        private ChunkStats(int chunkX, int chunkZ) { this.chunkX = chunkX; this.chunkZ = chunkZ; }
+        private void add(BlockPos pos, Block block, SignalType type, int depth) {
+            if (type == SignalType.NONE) return;
+            totalSignals++;
+            switch (type) {
+                case STORAGE -> storage++;
+                case UTILITY -> utilities++;
+                case REDSTONE -> redstone++;
+                case VALUABLE -> {
+                    valuable++;
+                    if (isRareValuableBlock(block)) {
+                        rareValuable++;
+                        rareValuableDepthTotal += depth;
+                        rareValuableDepthCount++;
+                    }
+                }
+                case BUILDING -> { building++; buildingTypes.add(block); }
+                default -> { }
+            }
+            depthTotal += depth;
+            depthCount++;
+            int priority = switch (type) {
+                case VALUABLE -> 5;
+                case STORAGE -> 4;
+                case REDSTONE -> 3;
+                case UTILITY -> 2;
+                case BUILDING -> 1;
+                default -> 0;
+            };
+            if (priority > bestPriority) { bestPriority = priority; bestPosition = pos; }
+            if (positions.size() < MAX_EVIDENCE_MARKERS_PER_CHUNK) positions.add(pos);
+        }
+        private double averageDepth() { return depthCount == 0 ? 0.0 : (double) depthTotal / depthCount; }
+        private double averageRareValuableDepth() {
+            return rareValuableDepthCount == 0 ? 0.0 : (double) rareValuableDepthTotal / rareValuableDepthCount;
+        }
+        private BlockPos focusPosition(BlockPos fallback) { return bestPosition == null ? fallback : bestPosition; }
     }
 
     private static final class ClusterAccumulator {
@@ -603,95 +923,52 @@ public final class BaseScoutModule implements ClientModule {
         private final Set<Item> uniqueItems = new HashSet<>();
         private int entityCount;
         private int totalItems;
-        private double sumX;
-        private double sumY;
-        private double sumZ;
-        private double minX = Double.POSITIVE_INFINITY;
-        private double minY = Double.POSITIVE_INFINITY;
-        private double minZ = Double.POSITIVE_INFINITY;
-        private double maxX = Double.NEGATIVE_INFINITY;
-        private double maxY = Double.NEGATIVE_INFINITY;
-        private double maxZ = Double.NEGATIVE_INFINITY;
-
-        private ClusterAccumulator(ClusterKey key) {
-            this.key = key;
-        }
-
+        private int valuableItems;
+        private int farmDropItems;
+        private int commonItems;
+        private double sumX, sumY, sumZ;
+        private double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
+        private double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+        private ClusterAccumulator(ClusterKey key) { this.key = key; }
         private void add(ItemEntity item) {
             entityCount++;
-            totalItems += item.getItem().getCount();
-            uniqueItems.add(item.getItem().getItem());
-            sumX += item.getX();
-            sumY += item.getY();
-            sumZ += item.getZ();
-            minX = Math.min(minX, item.getX());
-            minY = Math.min(minY, item.getY());
-            minZ = Math.min(minZ, item.getZ());
-            maxX = Math.max(maxX, item.getX());
-            maxY = Math.max(maxY, item.getY());
-            maxZ = Math.max(maxZ, item.getZ());
+            Item itemType = item.getItem().getItem();
+            String itemPath = BuiltInRegistries.ITEM.getKey(itemType).getPath();
+            ItemStackView stack = new ItemStackView(itemType, item.getItem().getCount(), itemPath);
+            totalItems += stack.count;
+            uniqueItems.add(stack.item);
+            if (BaseScoutScoring.isValuableItemPath(stack.itemPath)) valuableItems += stack.count;
+            if (BaseScoutScoring.isFarmDropItemPath(stack.itemPath)) farmDropItems += stack.count;
+            if (BaseScoutScoring.isCommonJunkItemPath(stack.itemPath)) commonItems += stack.count;
+            sumX += item.getX(); sumY += item.getY(); sumZ += item.getZ();
+            minX = Math.min(minX, item.getX()); minY = Math.min(minY, item.getY()); minZ = Math.min(minZ, item.getZ());
+            maxX = Math.max(maxX, item.getX()); maxY = Math.max(maxY, item.getY()); maxZ = Math.max(maxZ, item.getZ());
         }
-
-        private ItemCluster toCluster(int minEntities, int minItems, int consecutiveScans) {
+        private ItemCluster toCluster(Minecraft client, int consecutiveScans, int growthScans) {
             int centerX = (int) Math.round(sumX / entityCount);
             int centerY = (int) Math.round(sumY / entityCount);
             int centerZ = (int) Math.round(sumZ / entityCount);
-            double entitySignal = Math.min(1.0, entityCount / (Math.max(1.0, minEntities) * 1.5));
-            double itemSignal = Math.min(1.0, totalItems / (Math.max(1.0, minItems) * 1.5));
-            double persistenceSignal = Math.min(1.0, consecutiveScans / 5.0);
-            double varietySignal = Math.min(1.0, uniqueItems.size() / 4.0);
-            int score = (int) Math.round(100.0 * (
-                    0.35 * entitySignal + 0.25 * itemSignal
-                            + 0.25 * persistenceSignal + 0.15 * varietySignal
-            ));
-            AABB bounds = new AABB(
-                    minX - 0.7, minY - 0.25, minZ - 0.7,
-                    maxX + 0.7, maxY + 1.0, maxZ + 0.7
-            );
-            return new ItemCluster(centerX, centerY, centerZ, entityCount, totalItems,
-                    uniqueItems.size(), Math.max(1, Math.min(100, score)), bounds);
+            int surfaceY = client.level.getHeight(Heightmap.Types.WORLD_SURFACE, centerX, centerZ);
+            int depth = BaseScoutScoring.depthBelowSurface(surfaceY, centerY);
+            int score = BaseScoutScoring.itemClusterScore(entityCount, totalItems, uniqueItems.size(),
+                    valuableItems, farmDropItems, commonItems, consecutiveScans, depth, growthScans);
+            AABB bounds = new AABB(minX - 0.7, minY - 0.25, minZ - 0.7, maxX + 0.7, maxY + 1.0, maxZ + 0.7);
+            return new ItemCluster(centerX, centerY, centerZ, entityCount, totalItems, uniqueItems.size(),
+                    valuableItems, farmDropItems, depth, growthScans, Math.max(1, Math.min(100, score)), bounds);
         }
+
     }
 
-    private static final class ObservationState {
-        private int consecutiveScans;
-        private long lastSeen;
-    }
-
-    private record ClusterKey(int x, int y, int z) {
-    }
-
-    private record ItemCluster(int centerX, int centerY, int centerZ,
-                               int entityCount, int totalItems, int itemTypes, int score, AABB bounds) {
-    }
-
-    private record SignalMarker(int x, int y, int z, long timestamp) {
-    }
+    private record ItemStackView(Item item, int count, String itemPath) { }
 
     private static final class HistoryEntry {
-        private final String key;
-        private final String type;
-        private final int x;
-        private final int y;
-        private final int z;
-        private final int count;
-        private final int total;
-        private final String detail;
-        private final int score;
+        private final String key, type, detail;
+        private final int x, y, z, count, total, score;
         private final long timestamp;
-
-        private HistoryEntry(String key, String type, int x, int y, int z,
-                             int count, int total, String detail, int score, long timestamp) {
-            this.key = key;
-            this.type = type;
-            this.x = x;
-            this.y = y;
-            this.z = z;
-            this.count = count;
-            this.total = total;
-            this.detail = detail;
-            this.score = score;
-            this.timestamp = timestamp;
+        private HistoryEntry(String key, String type, int x, int y, int z, int count, int total,
+                             String detail, int score, long timestamp) {
+            this.key = key; this.type = type; this.x = x; this.y = y; this.z = z;
+            this.count = count; this.total = total; this.detail = detail; this.score = score; this.timestamp = timestamp;
         }
     }
 }

@@ -13,7 +13,7 @@ java {
 
 dependencies {
     // Build the main Nova Client project first so this JAR exists.
-    compileOnly files('../build/libs/nova-client-0.2.0.jar')
+    compileOnly files('../build/libs/nova-client-0.4.3.jar')
 }
 
 jar {
