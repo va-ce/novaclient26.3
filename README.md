@@ -1,15 +1,24 @@
-# Nova Client — Fabric 26.3 starter
+# Nova Client 0.2.0 — Fabric 26.3
 
-Client-only Fabric project containing:
+A client-only Fabric mod for Minecraft Java Edition 26.3.
 
-- a small HUD label;
-- an in-game module overlay, opened with **Right Shift**;
-- module enable/disable controls;
-- a settings screen with boolean and numeric settings;
-- a Java `ServiceLoader` add-on API for separate module JARs;
-- persisted module states and settings in `config/nova_client/modules.properties`.
+## Included features
 
-This is a neutral client-side framework. It contains no gameplay modules or server-bypass features.
+- Compact Nova HUD label.
+- Module menu opened with **Right Shift**.
+- Module enable/disable controls.
+- Settings screen with boolean, numeric, and choice settings.
+- Built-in **Entity ESP (Debug)** visualizer for entities already tracked by the client:
+  - players, hostile mobs, and passive mobs can be toggled separately;
+  - separate colors for players, hostile mobs, and passive mobs;
+  - wireframe or translucent filled boxes;
+  - adjustable render range and line width;
+  - enabled state and settings are persisted in `config/nova_client/modules.properties`.
+- Java `ServiceLoader` add-on API for separate module JARs.
+
+## ESP rendering behavior
+
+The visualizer uses Minecraft's debug-gizmo renderer and only iterates entities that the client already has loaded/tracked. Boxes use the normal depth-tested rendering path: they are occluded by world geometry and are **not** forced through walls. This module is intended for single-player worlds, local testing, or multiplayer environments where the server owner has explicitly permitted debug visualizations. It does not contain anti-cheat bypass or stealth functionality.
 
 ## Toolchain
 
@@ -18,48 +27,24 @@ This is a neutral client-side framework. It contains no gameplay modules or serv
 - Fabric Loader 0.20.1
 - Fabric API 0.166.0+26.3
 - Fabric Loom 1.19-SNAPSHOT
-- Gradle 9.6.0
+- Gradle 9.9.1
 
-The project uses the current 26.3 unobfuscated names and split `main` / `client` source sets.
+The project uses the 26.3 Mojang-mapped names and split `main` / `client` source sets.
 
 ## Build
 
-1. Install a JDK 25 and Gradle 9.6.0 (or generate a Gradle wrapper in this project with `gradle wrapper --gradle-version 9.6.0`).
-2. Open this folder in IntelliJ IDEA as a Gradle project.
-3. Run `gradle build`.
-4. Copy `build/libs/nova-client-0.1.0.jar` to the Minecraft 26.3 Fabric instance's `mods` folder. Install Fabric API in that instance too.
+1. Use a JDK 25 and Gradle 9.9.1.
+2. Open this folder as a Gradle project, or run `gradle --no-daemon clean build`.
+3. Copy `build/libs/nova-client-0.2.0.jar` to the Minecraft 26.3 Fabric instance's `mods` folder. Install Fabric API in that instance too.
 
-The build has not been run in the authoring environment because it only has Java 21; Minecraft 26.3 requires Java 25.
+The repository includes `.github/workflows/build.yml`, which builds the mod on pushes to `main` / `master` and can also be started manually from **Actions → Build Nova Client → Run workflow**. The workflow uploads the runtime mod JAR as an artifact; the sources JAR is not included in that artifact.
 
-## Adding an external module JAR
+## External module JARs
 
 1. Compile an add-on against the built Nova Client JAR with Nova Client as a **compile-only** dependency. Do not bundle `dev.novaclient.api` inside the add-on JAR.
 2. Implement `dev.novaclient.api.ClientModule`.
-3. Add a service provider file at `META-INF/services/dev.novaclient.api.ClientModule`. Its content is the fully qualified name of your implementation class (one class name per line).
+3. Add `META-INF/services/dev.novaclient.api.ClientModule` containing the fully qualified name of your implementation class (one class name per line).
 4. Put the resulting `.jar` in `config/nova_client/modules/`.
-5. Restart Minecraft. The add-on is discovered during client initialization.
+5. Restart Minecraft. Add-ons are discovered during client initialization.
 
-A minimal example add-on source project is in `example-addon/`. Build the base mod first, then build the example add-on.
-
-### Supported settings in the starter UI
-
-- `BooleanSetting`: an on/off switch.
-- `NumberSetting`: minus/plus controls with min, max and step.
-
-A module can react to its enabled state using `onEnable(ModuleContext)` and `onDisable(ModuleContext)`. Setting state is saved automatically when changed.
-
-### Important plugin security note
-
-A Java add-on JAR is executable code. It can access files, the network, and other resources available to the Minecraft process. The JVM does not provide a reliable sandbox for arbitrary Java plug-ins here. Only install add-ons you wrote yourself or fully trust. Add-ons are loaded at client startup; replacing or adding a JAR requires a restart. The starter intentionally does not attempt unsafe hot-unloading of Java classes.
-
-
-## Build automatically with GitHub Actions
-
-This repository includes `.github/workflows/build.yml`. To build without installing Java/Gradle locally:
-
-1. Create a new GitHub repository and upload/push the contents of this project (the `.github` folder must be included).
-2. GitHub Actions builds on pushes to `main`/`master`. You can also start it manually under **Actions → Build Nova Client → Run workflow**.
-3. Open the completed workflow run and download the artifact named `nova-client-fabric-26.3`.
-4. Put the mod JAR from the artifact into your Minecraft 26.3 Fabric instance's `mods` folder. Install Fabric API too.
-
-The workflow is a build route, not proof that the source already compiles. If a build fails, share the Actions log so the compilation errors can be fixed.
+A Java add-on JAR is executable code. It can access files, the network, and other resources available to the Minecraft process. Only install add-ons you wrote yourself or fully trust. Add-ons are loaded at client startup; replacing or adding a JAR requires a restart.

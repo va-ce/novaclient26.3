@@ -3,7 +3,7 @@ name: Build Nova Client
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -12,7 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out source
+      - name: Checkout
         uses: actions/checkout@v7
 
       - name: Set up Java 25
@@ -20,9 +20,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: gradle
 
-      - name: Set up Gradle 9.9.1
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.1'
@@ -38,7 +37,7 @@ jobs:
       - name: Upload mod JAR
         uses: actions/upload-artifact@v7
         with:
-          name: nova-client-fabric-26.3
-          path: build/libs/*.jar
+          name: nova-client-fabric-26.3-v0.2.0
+          path: build/libs/nova-client-0.2.0.jar
           if-no-files-found: error
           retention-days: 14

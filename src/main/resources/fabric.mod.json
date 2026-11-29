@@ -3,7 +3,7 @@
   "id": "nova_client",
   "version": "${version}",
   "name": "Nova Client",
-  "description": "A client-side overlay and modular client framework.",
+  "description": "A client-side HUD, module framework, and depth-tested entity debug visualizer.",
   "environment": "client",
   "entrypoints": {
     "client": [

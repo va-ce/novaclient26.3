@@ -1,6 +1,7 @@
 package dev.novaclient.ui;
 
 import dev.novaclient.api.settings.BooleanSetting;
+import dev.novaclient.api.settings.ChoiceSetting;
 import dev.novaclient.api.settings.ModuleSetting;
 import dev.novaclient.api.settings.NumberSetting;
 import dev.novaclient.modules.ModuleManager;
@@ -15,19 +16,31 @@ import java.util.Locale;
 public final class ModuleSettingsScreen extends Screen {
     private static final int PANEL_WIDTH = 440;
     private static final int PANEL_HEIGHT = 300;
+    private static final int SETTINGS_PER_PAGE = 5;
+
     private final ModuleManager.ModuleEntry entry;
+    private final int requestedPage;
+    private int page;
+    private int pageCount;
     private int panelX;
     private int panelY;
     private List<ModuleSetting<?>> settings;
 
     public ModuleSettingsScreen(ModuleManager.ModuleEntry entry) {
+        this(entry, 0);
+    }
+
+    public ModuleSettingsScreen(ModuleManager.ModuleEntry entry, int page) {
         super(Component.literal("Module Settings"));
         this.entry = entry;
+        this.requestedPage = Math.max(0, page);
     }
 
     @Override
     protected void init() {
         settings = entry.settings();
+        pageCount = Math.max(1, (settings.size() + SETTINGS_PER_PAGE - 1) / SETTINGS_PER_PAGE);
+        page = Math.min(requestedPage, pageCount - 1);
         panelX = (width - PANEL_WIDTH) / 2;
         panelY = (height - PANEL_HEIGHT) / 2;
 
@@ -35,33 +48,52 @@ public final class ModuleSettingsScreen extends Screen {
                         minecraft.gui.setScreen(new ModuleScreen()))
                 .bounds(panelX + PANEL_WIDTH - 91, panelY + 13, 73, 20).build());
 
-        int visible = Math.min(settings.size(), 5);
-        for (int index = 0; index < visible; index++) {
+        int start = page * SETTINGS_PER_PAGE;
+        int end = Math.min(settings.size(), start + SETTINGS_PER_PAGE);
+        for (int index = start; index < end; index++) {
             ModuleSetting<?> setting = settings.get(index);
-            int rowY = panelY + 83 + index * 38;
+            int rowY = panelY + 78 + (index - start) * 38;
 
             if (setting instanceof BooleanSetting boolSetting) {
                 addRenderableWidget(Button.builder(
                                 Component.literal(boolSetting.value() ? "AN" : "AUS"),
                                 button -> {
                                     boolSetting.setValue(!boolSetting.value());
-                                    ModuleManager.saveState();
-                                    minecraft.gui.setScreen(new ModuleSettingsScreen(entry));
+                                    refresh();
                                 })
-                        .bounds(panelX + PANEL_WIDTH - 91, rowY, 73, 20).build());
+                        .bounds(panelX + PANEL_WIDTH - 94, rowY, 76, 20).build());
             } else if (setting instanceof NumberSetting numberSetting) {
-                addRenderableWidget(Button.builder(Component.literal("-"), button -> {
+                addRenderableWidget(Button.builder(Component.literal("−"), button -> {
                             numberSetting.increment(-1);
-                            ModuleManager.saveState();
-                            minecraft.gui.setScreen(new ModuleSettingsScreen(entry));
-                        }).bounds(panelX + PANEL_WIDTH - 91, rowY, 22, 20).build());
+                            refresh();
+                        }).bounds(panelX + PANEL_WIDTH - 126, rowY, 25, 20).build());
                 addRenderableWidget(Button.builder(Component.literal("+"), button -> {
                             numberSetting.increment(1);
-                            ModuleManager.saveState();
-                            minecraft.gui.setScreen(new ModuleSettingsScreen(entry));
+                            refresh();
                         }).bounds(panelX + PANEL_WIDTH - 43, rowY, 25, 20).build());
+            } else if (setting instanceof ChoiceSetting choiceSetting) {
+                addRenderableWidget(Button.builder(Component.literal(choiceSetting.value()), button -> {
+                            choiceSetting.cycle();
+                            refresh();
+                        }).bounds(panelX + PANEL_WIDTH - 139, rowY, 121, 20).build());
             }
         }
+
+        if (pageCount > 1) {
+            addRenderableWidget(Button.builder(Component.literal("‹"), button ->
+                            minecraft.gui.setScreen(new ModuleSettingsScreen(entry, page - 1)))
+                    .bounds(panelX + PANEL_WIDTH - 122, panelY + PANEL_HEIGHT - 30, 42, 20)
+                    .build());
+            addRenderableWidget(Button.builder(Component.literal("›"), button ->
+                            minecraft.gui.setScreen(new ModuleSettingsScreen(entry, page + 1)))
+                    .bounds(panelX + PANEL_WIDTH - 72, panelY + PANEL_HEIGHT - 30, 42, 20)
+                    .build());
+        }
+    }
+
+    private void refresh() {
+        ModuleManager.saveState();
+        minecraft.gui.setScreen(new ModuleSettingsScreen(entry, page));
     }
 
     @Override
@@ -80,21 +112,20 @@ public final class ModuleSettingsScreen extends Screen {
             return;
         }
 
-        int visible = Math.min(settings.size(), 5);
-        for (int index = 0; index < visible; index++) {
+        int start = page * SETTINGS_PER_PAGE;
+        int end = Math.min(settings.size(), start + SETTINGS_PER_PAGE);
+        for (int index = start; index < end; index++) {
             ModuleSetting<?> setting = settings.get(index);
-            int rowY = panelY + 87 + index * 38;
+            int rowY = panelY + 83 + (index - start) * 38;
             graphics.text(font, setting.name(), panelX + 20, rowY, 0xFFFFFFFF, true);
             if (setting instanceof NumberSetting numberSetting) {
-                String value = String.format(Locale.ROOT, "%.2f", numberSetting.value());
-                graphics.text(font, value, panelX + PANEL_WIDTH - 62, rowY + 5, 0xFF61D5FF, false);
+                String value = String.format(Locale.ROOT, "%.1f", numberSetting.value());
+                graphics.text(font, value, panelX + PANEL_WIDTH - 91, rowY + 5, 0xFF61D5FF, false);
             }
         }
 
-        if (settings.size() > visible) {
-            graphics.text(font, "+ " + (settings.size() - visible) + " weitere Einstellungen (UI-Limit: 5)",
-                    panelX + 20, panelY + 275, 0xFF9AAABD, false);
-        }
+        graphics.text(font, "Seite " + (page + 1) + "/" + pageCount,
+                panelX + 20, panelY + PANEL_HEIGHT - 22, 0xFF8DA4BC, false);
     }
 
     @Override

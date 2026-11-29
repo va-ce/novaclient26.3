@@ -58,14 +58,14 @@ public final class ModuleManager {
             NovaClient.LOGGER.warning("Could not prepare Nova Client config: " + exception.getMessage());
         }
 
-        discoverExternalModules();
+        Set<String> knownIds = new HashSet<>();
+        register(new EntityEspModule(), false, knownIds);
+        discoverExternalModules(knownIds);
         saveState();
     }
 
-    private static void discoverExternalModules() {
+    private static void discoverExternalModules(Set<String> knownIds) {
         if (!Files.isDirectory(moduleDirectory)) return;
-
-        Set<String> knownIds = new HashSet<>();
         List<Path> jars;
         try (var files = Files.list(moduleDirectory)) {
             jars = files
