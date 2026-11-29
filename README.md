@@ -1,4 +1,4 @@
-# Nova Client 0.5.0 — Fabric / Minecraft 26.3
+# Nova Client 0.5.1 — Fabric / Minecraft 26.3
 
 Nova Client is a client-side HUD and local world-inspection mod for singleplayer and explicitly authorized test worlds. It does not bypass anti-cheat, probe server internals, force-load chunks, or read information the client has not received.
 
@@ -44,3 +44,21 @@ Run `gradle --no-daemon clean build`. GitHub Actions first runs dependency-free 
 ## Add-ons
 
 External module JARs are loaded from `.minecraft/config/nova_client/modules/` at startup through Java `ServiceLoader`. Only install add-ons from sources you trust: plugin JARs execute Java code with the permissions of your Minecraft process.
+
+
+## 0.5.1 build compatibility fix
+
+- Uses `ChunkPos.x()` / `z()` record accessors for Minecraft 26.3.
+- Uses `ResourceKey.identifier()` for the dimension id.
+- Reads chunks with `ClientLevel.getChunkSource().getChunkNow(...)`, which only returns a chunk already present in the client chunk cache and does not request or generate a chunk.
+
+
+## 0.5.1 Minecraft 26.3 mapping compatibility fix
+
+This patch fixes the 26.3 compile errors reported by GitHub Actions:
+
+- `ChunkPos` is a record in 26.3, so its coordinates are accessed with `x()` and `z()`.
+- `ResourceKey` exposes the dimension key through `identifier()`.
+- The Base Scout uses `ClientLevel.getChunkSource().getChunkNow(x, z)` instead of referring to the moved `ChunkStatus` type. `getChunkNow` only returns a chunk already present in the client cache; it does not request, load, or generate chunks.
+
+The Minecraft/Fabric client project still needs to be compiled by the Java 25 GitHub Actions workflow to verify the complete mod.

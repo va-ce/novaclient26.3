@@ -43,8 +43,8 @@ jobs:
       - name: Verify mod contents
         shell: bash
         run: |
-          test -s build/libs/nova-client-0.5.0.jar
-          jar tf build/libs/nova-client-0.5.0.jar > jar-contents.txt
+          test -s build/libs/nova-client-0.5.1.jar
+          jar tf build/libs/nova-client-0.5.1.jar > jar-contents.txt
           grep -qx 'fabric.mod.json' jar-contents.txt
           grep -qx 'dev/novaclient/modules/EntityEspModule.class' jar-contents.txt
           grep -qx 'dev/novaclient/modules/BaseScoutModule.class' jar-contents.txt
@@ -65,7 +65,7 @@ jobs:
       - name: Upload mod JAR
         uses: actions/upload-artifact@v7
         with:
-          name: nova-client-fabric-26.3-v0.5.0
-          path: build/libs/nova-client-0.5.0.jar
+          name: nova-client-fabric-26.3-v0.5.1
+          path: build/libs/nova-client-0.5.1.jar
           if-no-files-found: error
           retention-days: 14

@@ -49,7 +49,7 @@ public final class CoordinatesModule implements ClientModule {
             lines.add(String.format(Locale.ROOT, "X %d   Y %d   Z %d", player.getBlockX(), player.getBlockY(), player.getBlockZ()));
         }
         if (module.showChunk.value()) {
-            lines.add("Chunk " + player.chunkPosition().x + " / " + player.chunkPosition().z);
+            lines.add("Chunk " + player.chunkPosition().x() + " / " + player.chunkPosition().z());
         }
         if (module.showAxisDirection.value()) {
             double yaw = Math.toRadians(player.getYRot());
@@ -57,7 +57,7 @@ public final class CoordinatesModule implements ClientModule {
             double dz = Math.cos(yaw);
             lines.add("Forward: X " + axis(dx) + "  Z " + axis(dz));
         }
-        if (module.showDimension.value()) lines.add(client.level.dimension().location().toString());
+        if (module.showDimension.value()) lines.add(client.level.dimension().identifier().toString());
         HudPanel.draw(graphics, "COORDINATES", lines, module.position.value(), module.offsetX.value().intValue(),
                 module.offsetY.value().intValue(), module.background.value());
     }

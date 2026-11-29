@@ -29,7 +29,6 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -185,7 +184,7 @@ public final class BaseScoutModule implements ClientModule {
             return;
         }
 
-        String dimension = client.level.dimension().location().toString();
+        String dimension = client.level.dimension().identifier().toString();
         if (client.level != currentLevelIdentity || !dimension.equals(currentDimension)) {
             currentLevelIdentity = client.level;
             currentDimension = dimension;
@@ -249,8 +248,8 @@ public final class BaseScoutModule implements ClientModule {
             for (int dx = -radius; dx <= radius; dx++) chunks.add(new ChunkPos(centerX + dx, centerZ + dz));
         }
         chunks.sort(Comparator.comparingLong(pos -> {
-            long dx = (long) pos.x - centerX;
-            long dz = (long) pos.z - centerZ;
+            long dx = (long) pos.x() - centerX;
+            long dz = (long) pos.z() - centerZ;
             return dx * dx + dz * dz;
         }));
         scanQueue.addAll(chunks);
@@ -262,11 +261,11 @@ public final class BaseScoutModule implements ClientModule {
     }
 
     private void scanNextChunkBatch(Minecraft client, long now) {
-        int playerChunkX = client.player.chunkPosition().x;
-        int playerChunkZ = client.player.chunkPosition().z;
+        int playerChunkX = client.player.chunkPosition().x();
+        int playerChunkZ = client.player.chunkPosition().z();
         int configuredRadius = scanRadiusChunks.value().intValue();
         // Scan a square covering the effective client view area plus a small cache margin.
-        // Every lookup below still uses loadOrGenerate=false, so unloaded chunks are skipped.
+        // getChunkNow only returns a chunk already present in the client cache; it never loads or generates one.
         int radius = scanAllLoadedChunks.value()
                 ? Math.min(32, Math.max(configuredRadius, client.options.getEffectiveRenderDistance() + 2))
                 : configuredRadius;
@@ -278,10 +277,10 @@ public final class BaseScoutModule implements ClientModule {
         int budget = chunksPerCycle.value().intValue();
         for (int i = 0; i < budget && !scanQueue.isEmpty(); i++) {
             ChunkPos pos = scanQueue.removeFirst();
-            ChunkAccess chunk = client.level.getChunk(pos.x, pos.z, ChunkStatus.FULL, false);
+            ChunkAccess chunk = client.level.getChunkSource().getChunkNow(pos.x(), pos.z());
             if (chunk != null) {
-                ChunkCandidate candidate = analyseChunk(chunk, client, pos.x, pos.z, now);
-                String key = chunkKey(pos.x, pos.z);
+                ChunkCandidate candidate = analyseChunk(chunk, client, pos.x(), pos.z(), now);
+                String key = chunkKey(pos.x(), pos.z());
                 if (candidate == null) {
                     chunkCandidates.remove(key);
                 } else {
@@ -453,8 +452,8 @@ public final class BaseScoutModule implements ClientModule {
         int chunkRadius = scanAllLoadedChunks.value()
                 ? Math.min(32, Math.max(configuredRadius, client.options.getEffectiveRenderDistance() + 2))
                 : configuredRadius;
-        int playerChunkX = client.player.chunkPosition().x;
-        int playerChunkZ = client.player.chunkPosition().z;
+        int playerChunkX = client.player.chunkPosition().x();
+        int playerChunkZ = client.player.chunkPosition().z();
         Map<ClusterKey, ClusterAccumulator> accumulators = new HashMap<>();
         for (Entity entity : client.level.entitiesForRendering()) {
             if (!(entity instanceof ItemEntity item) || item.isRemoved() || !item.isAlive()) continue;
