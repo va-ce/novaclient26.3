@@ -12,7 +12,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.util.Identifier;
+import net.minecraft.resources.Identifier;
 
 import java.util.logging.Logger;
 
@@ -32,7 +32,7 @@ public final class NovaClient implements ClientModInitializer {
         openMenuKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.nova_client.open_menu",
                 InputConstants.Type.KEYBOARD,
-                InputConstants.KEY_RIGHT_SHIFT,
+                InputConstants.KEY_RSHIFT,
                 category
         ));
 
