@@ -51,7 +51,7 @@ public final class NovaClient implements ClientModInitializer {
                 client.gui.setScreen(new ModuleScreen());
             }
             while (toggleFreecamKey.consumeClick()) {
-                if (client.screen == null) ModuleManager.toggleById("freecam");
+                if (client.currentScreen == null) ModuleManager.toggleById("freecam");
             }
         });
 
