@@ -14,127 +14,110 @@ import net.minecraft.network.chat.Component;
 import java.util.List;
 import java.util.Locale;
 
+/** One scrollable settings surface, replacing the old multi-page settings navigation. */
 public final class ModuleSettingsScreen extends Screen {
-    private static final int PANEL_WIDTH = 440;
-    private static final int PANEL_HEIGHT = 300;
-    private static final int SETTINGS_PER_PAGE = 5;
+    private static final int PANEL_WIDTH = 570;
+    private static final int PANEL_HEIGHT = 420;
+    private static final int ROW_HEIGHT = 37;
+    private static final int VISIBLE_ROWS = 8;
 
     private final ModuleManager.ModuleEntry entry;
-    private final int requestedPage;
-    private int page;
-    private int pageCount;
+    private final int requestedFirst;
+    private int first;
     private int panelX;
     private int panelY;
+    private int panelWidth;
+    private int panelHeight;
     private List<ModuleSetting<?>> settings;
 
-    public ModuleSettingsScreen(ModuleManager.ModuleEntry entry) {
-        this(entry, 0);
-    }
-
-    public ModuleSettingsScreen(ModuleManager.ModuleEntry entry, int page) {
-        super(Component.literal("Module Settings"));
+    public ModuleSettingsScreen(ModuleManager.ModuleEntry entry) { this(entry, 0); }
+    public ModuleSettingsScreen(ModuleManager.ModuleEntry entry, int first) {
+        super(Component.literal("Nova Module Settings"));
         this.entry = entry;
-        this.requestedPage = Math.max(0, page);
+        this.requestedFirst = Math.max(0, first);
     }
 
     @Override
     protected void init() {
         settings = entry.settings();
-        pageCount = Math.max(1, (settings.size() + SETTINGS_PER_PAGE - 1) / SETTINGS_PER_PAGE);
-        page = Math.min(requestedPage, pageCount - 1);
-        panelX = (width - PANEL_WIDTH) / 2;
-        panelY = (height - PANEL_HEIGHT) / 2;
+        panelWidth = Math.min(PANEL_WIDTH, Math.max(300, width - 16));
+        panelHeight = Math.min(PANEL_HEIGHT, Math.max(310, height - 16));
+        panelX = (width - panelWidth) / 2;
+        panelY = (height - panelHeight) / 2;
+        first = Math.min(requestedFirst, Math.max(0, settings.size() - VISIBLE_ROWS));
 
-        addRenderableWidget(Button.builder(Component.literal("Zurück"), button ->
-                        minecraft.gui.setScreen(new ModuleScreen()))
-                .bounds(panelX + PANEL_WIDTH - 91, panelY + 13, 73, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Zurück"), button -> minecraft.gui.setScreen(new ModuleScreen()))
+                .bounds(panelX + panelWidth - 94, panelY + 13, 76, 20).build());
 
-        int start = page * SETTINGS_PER_PAGE;
-        int end = Math.min(settings.size(), start + SETTINGS_PER_PAGE);
-        for (int index = start; index < end; index++) {
+        int end = Math.min(settings.size(), first + VISIBLE_ROWS);
+        for (int index = first; index < end; index++) {
             ModuleSetting<?> setting = settings.get(index);
-            int rowY = panelY + 78 + (index - start) * 38;
-
+            int rowY = panelY + 76 + (index - first) * ROW_HEIGHT;
             if (setting instanceof ActionSetting actionSetting) {
-                addRenderableWidget(Button.builder(Component.literal(actionSetting.buttonLabel()), button ->
-                                actionSetting.runAction())
-                        .bounds(panelX + PANEL_WIDTH - 139, rowY, 121, 20).build());
+                addRenderableWidget(Button.builder(Component.literal(actionSetting.buttonLabel()), button -> actionSetting.runAction())
+                        .bounds(panelX + panelWidth - 154, rowY, 136, 21).build());
             } else if (setting instanceof BooleanSetting boolSetting) {
-                addRenderableWidget(Button.builder(
-                                Component.literal(boolSetting.value() ? "AN" : "AUS"),
-                                button -> {
-                                    boolSetting.setValue(!boolSetting.value());
-                                    refresh();
-                                })
-                        .bounds(panelX + PANEL_WIDTH - 94, rowY, 76, 20).build());
+                addRenderableWidget(Button.builder(Component.literal(boolSetting.value() ? "AN" : "AUS"), button -> {
+                            boolSetting.setValue(!boolSetting.value()); refresh();
+                        }).bounds(panelX + panelWidth - 94, rowY, 76, 21).build());
             } else if (setting instanceof NumberSetting numberSetting) {
                 addRenderableWidget(Button.builder(Component.literal("−"), button -> {
-                            numberSetting.increment(-1);
-                            refresh();
-                        }).bounds(panelX + PANEL_WIDTH - 126, rowY, 25, 20).build());
+                            numberSetting.increment(-1); refresh();
+                        }).bounds(panelX + panelWidth - 130, rowY, 25, 21).build());
                 addRenderableWidget(Button.builder(Component.literal("+"), button -> {
-                            numberSetting.increment(1);
-                            refresh();
-                        }).bounds(panelX + PANEL_WIDTH - 43, rowY, 25, 20).build());
+                            numberSetting.increment(1); refresh();
+                        }).bounds(panelX + panelWidth - 43, rowY, 25, 21).build());
             } else if (setting instanceof ChoiceSetting choiceSetting) {
                 addRenderableWidget(Button.builder(Component.literal(choiceSetting.value()), button -> {
-                            choiceSetting.cycle();
-                            refresh();
-                        }).bounds(panelX + PANEL_WIDTH - 139, rowY, 121, 20).build());
+                            choiceSetting.cycle(); refresh();
+                        }).bounds(panelX + panelWidth - 154, rowY, 136, 21).build());
             }
-        }
-
-        if (pageCount > 1) {
-            addRenderableWidget(Button.builder(Component.literal("‹"), button ->
-                            minecraft.gui.setScreen(new ModuleSettingsScreen(entry, page - 1)))
-                    .bounds(panelX + PANEL_WIDTH - 122, panelY + PANEL_HEIGHT - 30, 42, 20)
-                    .build());
-            addRenderableWidget(Button.builder(Component.literal("›"), button ->
-                            minecraft.gui.setScreen(new ModuleSettingsScreen(entry, page + 1)))
-                    .bounds(panelX + PANEL_WIDTH - 72, panelY + PANEL_HEIGHT - 30, 42, 20)
-                    .build());
         }
     }
 
     private void refresh() {
         ModuleManager.saveState();
-        minecraft.gui.setScreen(new ModuleSettingsScreen(entry, page));
+        minecraft.gui.setScreen(new ModuleSettingsScreen(entry, first));
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (mouseX < panelX || mouseX > panelX + panelWidth || mouseY < panelY || mouseY > panelY + panelHeight) {
+            return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+        }
+        int next = Math.max(0, Math.min(Math.max(0, settings.size() - VISIBLE_ROWS), first + (scrollY < 0 ? 1 : -1)));
+        if (next != first) minecraft.gui.setScreen(new ModuleSettingsScreen(entry, next));
+        return true;
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        graphics.fill(panelX, panelY, panelX + PANEL_WIDTH, panelY + PANEL_HEIGHT, 0xEA101725);
-        graphics.fill(panelX, panelY, panelX + PANEL_WIDTH, panelY + 3, 0xFF61D5FF);
-        graphics.fill(panelX + 16, panelY + 52, panelX + PANEL_WIDTH - 16, panelY + 53, 0xFF303C50);
+        ModuleScreen.rounded(graphics, panelX, panelY, panelWidth, panelHeight, 0xF40C1727);
+        graphics.fill(panelX + 2, panelY, panelX + panelWidth - 2, panelY + 3, 0xFF40D9D0);
+        graphics.fill(panelX + 16, panelY + 56, panelX + panelWidth - 16, panelY + 57, 0xFF234456);
         super.extractRenderState(graphics, mouseX, mouseY, delta);
-
-        graphics.text(font, "MODULE SETTINGS", panelX + 18, panelY + 16, 0xFFFFFFFF, true);
-        graphics.text(font, entry.module().name(), panelX + 18, panelY + 34, 0xFF8DA4BC, false);
+        graphics.text(font, "MODULE SETTINGS", panelX + 18, panelY + 14, 0xFFFFFFFF, true);
+        graphics.text(font, entry.module().name(), panelX + 18, panelY + 34, 0xFF9AB8C8, false);
 
         if (settings.isEmpty()) {
-            graphics.text(font, "Dieses Modul hat keine Einstellungen.",
-                    panelX + 22, panelY + 112, 0xFFB4C0D0, false);
+            graphics.text(font, "Dieses Modul hat keine Einstellungen.", panelX + 22, panelY + 112, 0xFFF0FAFF, false);
             return;
         }
-
-        int start = page * SETTINGS_PER_PAGE;
-        int end = Math.min(settings.size(), start + SETTINGS_PER_PAGE);
-        for (int index = start; index < end; index++) {
+        int end = Math.min(settings.size(), first + VISIBLE_ROWS);
+        for (int index = first; index < end; index++) {
             ModuleSetting<?> setting = settings.get(index);
-            int rowY = panelY + 83 + (index - start) * 38;
-            graphics.text(font, setting.name(), panelX + 20, rowY, 0xFFFFFFFF, true);
+            int rowY = panelY + 81 + (index - first) * ROW_HEIGHT;
+            graphics.text(font, setting.name(), panelX + 20, rowY, 0xFFEAF7FC, true);
             if (setting instanceof NumberSetting numberSetting) {
-                String value = String.format(Locale.ROOT, "%.1f", numberSetting.value());
-                graphics.text(font, value, panelX + PANEL_WIDTH - 91, rowY + 5, 0xFF61D5FF, false);
+                graphics.text(font, String.format(Locale.ROOT, "%.1f", numberSetting.value()),
+                        panelX + panelWidth - 94, rowY + 5, 0xFF55D8D1, false);
             }
+            graphics.fill(panelX + 17, rowY + 26, panelX + panelWidth - 17, rowY + 27, 0x442C6573);
         }
-
-        graphics.text(font, "Seite " + (page + 1) + "/" + pageCount,
-                panelX + 20, panelY + PANEL_HEIGHT - 22, 0xFF8DA4BC, false);
+        graphics.text(font, "Einstellungen " + (first + 1) + "–" + end + " / " + settings.size()
+                        + "   •   Mausrad zum Scrollen",
+                panelX + 18, panelY + panelHeight - 22, 0xFF9AB8C8, false);
     }
 
-    @Override
-    public boolean isPauseScreen() {
-        return false;
-    }
+    @Override public boolean isPauseScreen() { return false; }
 }

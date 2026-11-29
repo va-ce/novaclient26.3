@@ -63,6 +63,14 @@ public final class BaseScoutScoringTest {
 
         int dirtDropPile = BaseScoutScoring.itemClusterScore(16, 48, 1, 0, 0, 48, 5, 0);
         check(dirtDropPile <= 22, "common debris pile should remain low confidence");
+        check(!BaseScoutScoring.shouldDisplayItemCluster(dirtDropPile, 0),
+                "ordinary dirt/leaf-like debris must not get a Base Scout marker");
+        check(BaseScoutScoring.shouldDisplayItemCluster(68, 0),
+                "persistent evidence-rich farm clusters may be displayed");
+        check(BaseScoutScoring.shouldDisplayItemCluster(0, 100),
+                "exceptional loose loot is displayed as a separate loot alert");
+        check(BaseScoutScoring.isCommonJunkItemPath("minecraft:oak_leaves"),
+                "dropped leaves should be classified as common debris");
 
         int persistentFarmDrops = BaseScoutScoring.itemClusterScore(18, 60, 4, 0, 50, 0, 5, 2);
         check(persistentFarmDrops >= 68, "persistent farm-drop cluster should be highlighted");
@@ -83,6 +91,19 @@ public final class BaseScoutScoringTest {
                 "a just-dropped local item near the player should be suppressed by the fallback");
         check(!BaseScoutScoring.isWithinLocalDropSuppression(3.0, 0.0, 0.0),
                 "the local-drop fallback must not hide unrelated loot several blocks away");
+        check(BaseScoutScoring.highValueLootScore(100, 0, 0, 0) == 96,
+                "100 dropped diamonds should trigger a high-value loot alert");
+        check(BaseScoutScoring.highValueLootScore(0, 64, 0, 0) == 100,
+                "64 dropped netherite blocks should trigger an immediate high-value loot alert");
+        check(BaseScoutScoring.highValueLootScore(0, 0, 1, 0) == 100,
+                "a dropped elytra should trigger an immediate high-value loot alert");
+        check(BaseScoutScoring.highValueLootScore(3, 0, 0, 0) == 0,
+                "a few dropped diamonds should not be treated as an immediate rare-loot alert");
+        check(BaseScoutScoring.containerHintScore(1) >= 10,
+                "a single unopened chest should be surfaced as a low-priority container hint");
+        check(BaseScoutScoring.containerHintScore(0) == 0,
+                "no containers should not create a container hint");
+
         int deepMinedDiamondDrops = BaseScoutScoring.itemClusterScore(10, 10, 1, 10, 0, 0, 5, 40);
         check(deepMinedDiamondDrops <= 72,
                 "a pile of loose diamonds may be mining loot and must not be treated like placed diamond blocks");

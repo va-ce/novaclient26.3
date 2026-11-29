@@ -139,6 +139,42 @@ public final class BaseScoutScoring {
         return Math.max(0, Math.min(100, score));
     }
 
+
+    /**
+     * Immediate local alert score for conspicuously valuable dropped loot. This is deliberately
+     * separate from a base score: a single rare drop can be important loot without proving a base.
+     */
+    public static int highValueLootScore(int diamondItems, int netheriteBlockItems, int elytraCount, int otherRareItems) {
+        diamondItems = Math.max(0, diamondItems);
+        netheriteBlockItems = Math.max(0, netheriteBlockItems);
+        elytraCount = Math.max(0, elytraCount);
+        otherRareItems = Math.max(0, otherRareItems);
+        if (elytraCount >= 1) return 100;
+        if (netheriteBlockItems >= 64) return 100;
+        if (netheriteBlockItems >= 16) return 96;
+        if (netheriteBlockItems >= 4) return 90;
+        if (netheriteBlockItems >= 1) return 76;
+        if (diamondItems >= 100) return 96;
+        if (diamondItems >= 64) return 92;
+        if (diamondItems >= 32) return 84;
+        if (otherRareItems >= 1) return 90;
+        return 0;
+    }
+
+    /**
+     * Ordinary loose-item clutter is not drawn as a Base Scout finding on its own.
+     * Persistent farm clusters and exceptional loot remain visible as separate evidence types.
+     */
+    public static boolean shouldDisplayItemCluster(int score, int highValueScore) {
+        return highValueScore > 0 || score >= 50;
+    }
+
+    /** Low-priority visual hint for a container that has no corroborating base evidence yet. */
+    public static int containerHintScore(int storageBlocks) {
+        if (storageBlocks <= 0) return 0;
+        return Math.min(24, Math.max(10, storageBlocks * 6));
+    }
+
     /** Heightmap-relative depth, clamped to zero for positions above the local surface. */
     public static int depthBelowSurface(int surfaceY, int blockY) {
         return Math.max(0, surfaceY - blockY);
@@ -162,7 +198,9 @@ public final class BaseScoutScoring {
     public static boolean isValuableItemPath(String path) {
         String id = normalize(path);
         return id.contains("diamond") || id.contains("emerald") || id.contains("netherite")
-                || id.contains("ancient_debris") || id.equals("enchanted_golden_apple");
+                || id.contains("ancient_debris") || id.equals("enchanted_golden_apple")
+                || id.equals("elytra") || id.equals("beacon") || id.equals("dragon_egg")
+                || id.equals("nether_star");
     }
 
     public static boolean isFarmDropItemPath(String path) {
@@ -182,7 +220,10 @@ public final class BaseScoutScoring {
         return id.equals("dirt") || id.equals("coarse_dirt") || id.equals("rooted_dirt")
                 || id.equals("cobblestone") || id.equals("stone") || id.equals("gravel")
                 || id.equals("sand") || id.equals("red_sand") || id.equals("netherrack")
-                || id.equals("deepslate") || id.equals("cobbled_deepslate");
+                || id.equals("deepslate") || id.equals("cobbled_deepslate") || id.endsWith("_leaves")
+                || id.endsWith("_sapling") || id.equals("stick") || id.equals("dead_bush")
+                || id.equals("short_grass") || id.equals("tall_grass") || id.equals("fern")
+                || id.equals("large_fern") || id.equals("vine") || id.equals("lily_pad");
     }
 
     private static String normalize(String value) {

@@ -4,6 +4,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.novaclient.modules.BaseScoutModule;
 import dev.novaclient.modules.ModuleManager;
 import dev.novaclient.modules.FreecamModule;
+import dev.novaclient.modules.FpsCounterModule;
+import dev.novaclient.modules.CoordinatesModule;
+import dev.novaclient.modules.CompassModule;
 import dev.novaclient.ui.ModuleScreen;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -79,6 +82,9 @@ public final class NovaClient implements ClientModInitializer {
 
     private static void renderHud(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
         Minecraft minecraft = Minecraft.getInstance();
+        FpsCounterModule.render(graphics);
+        CoordinatesModule.render(graphics);
+        CompassModule.render(graphics);
         String scoutStatus = BaseScoutModule.globalHudStatus();
         String scoutNotification = BaseScoutModule.globalHudNotification();
         String freecamStatus = dev.novaclient.modules.FreecamModule.hudText();

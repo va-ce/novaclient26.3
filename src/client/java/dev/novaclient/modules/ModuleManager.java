@@ -63,6 +63,9 @@ public final class ModuleManager {
         register(new BaseScoutModule(), false, knownIds);
         register(new FullbrightModule(), false, knownIds);
         register(new FreecamModule(), false, knownIds);
+        register(new FpsCounterModule(), false, knownIds);
+        register(new CoordinatesModule(), false, knownIds);
+        register(new CompassModule(), false, knownIds);
         discoverExternalModules(knownIds);
         saveState();
     }
