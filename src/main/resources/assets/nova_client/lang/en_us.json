@@ -1,4 +1,6 @@
 {
-  "key.category.nova_client.main": "Nova Client",
-  "key.nova_client.open_menu": "Open Nova Client menu"
+  "key.nova_client.open_menu": "Open Nova Menu",
+  "module.nova_client.entity_esp": "Entity ESP",
+  "module.nova_client.base_scout": "Base Scout",
+  "module.nova_client.fullbright": "Fullbright"
 }

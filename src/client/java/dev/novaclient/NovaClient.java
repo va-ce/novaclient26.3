@@ -1,6 +1,7 @@
 package dev.novaclient;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.novaclient.modules.BaseScoutModule;
 import dev.novaclient.modules.ModuleManager;
 import dev.novaclient.ui.ModuleScreen;
 import net.fabricmc.api.ClientModInitializer;
@@ -53,8 +54,18 @@ public final class NovaClient implements ClientModInitializer {
 
     private static void renderHud(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
         Minecraft minecraft = Minecraft.getInstance();
-        graphics.fill(8, 8, 126, 27, 0xB9101522);
-        graphics.fill(8, 8, 10, 27, 0xFF61D5FF);
-        graphics.text(minecraft.font, "NOVA CLIENT", 16, 14, 0xFFFFFFFF, true);
+        String scoutStatus = BaseScoutModule.globalHudStatus();
+        String scoutNotification = BaseScoutModule.globalHudNotification();
+        int hudBottom = scoutStatus.isEmpty() ? 27 : 42;
+        graphics.fill(8, 8, 250, hudBottom, 0xB9101522);
+        graphics.fill(8, 8, 10, hudBottom, 0xFF61D5FF);
+        graphics.text(minecraft.font, "NOVA CLIENT", 16, 13, 0xFFFFFFFF, true);
+        if (!scoutStatus.isEmpty()) {
+            graphics.text(minecraft.font, scoutStatus, 16, 27, 0xFF8FE3FF, false);
+        }
+        if (!scoutNotification.isEmpty()) {
+            graphics.fill(8, hudBottom + 4, 310, hudBottom + 20, 0xB9101522);
+            graphics.text(minecraft.font, scoutNotification, 14, hudBottom + 9, 0xFFFFC56E, false);
+        }
     }
 }

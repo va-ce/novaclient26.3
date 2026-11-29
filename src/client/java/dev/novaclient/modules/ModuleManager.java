@@ -60,6 +60,8 @@ public final class ModuleManager {
 
         Set<String> knownIds = new HashSet<>();
         register(new EntityEspModule(), false, knownIds);
+        register(new BaseScoutModule(), false, knownIds);
+        register(new FullbrightModule(), false, knownIds);
         discoverExternalModules(knownIds);
         saveState();
     }

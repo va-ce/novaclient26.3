@@ -1,53 +1,50 @@
-# Nova Client 0.2.1 — Fabric 26.3
+# Nova Client 0.3.0 — Fabric 26.3
 
-A client-only Fabric mod for Minecraft Java Edition 26.3.
+Nova is a client-side Fabric mod with a compact HUD, a Right-Shift module menu, persistent module settings, and a startup add-on directory.
 
-## Included features
+## Included modules
 
-- Compact Nova HUD label.
-- Module menu opened with **Right Shift**.
-- Module enable/disable controls.
-- Settings screen with boolean, numeric, and choice settings.
-- Built-in **Entity ESP (Debug)** visualizer for entities already tracked by the client:
-  - players, hostile mobs, and passive mobs can be toggled separately;
-  - separate colors for players, hostile mobs, and passive mobs;
-  - wireframe or visibly filled boxes with an outline;
-  - optional always-on-top boxes for single-player or explicitly authorized test worlds;
-  - adjustable render range and line width;
-  - enabled state and settings are persisted in `config/nova_client/modules.properties`.
-- Java `ServiceLoader` add-on API for separate module JARs.
+### Entity ESP
+- Player, hostile-mob, and passive-mob categories
+- Box styling and category colours
+- Optional always-on-top debug boxes for singleplayer or explicitly authorised test worlds
 
-## ESP rendering notes
+### Base Scout (local signals only)
+- Scans item entities already tracked by the client and groups them into 8×8×8 block clusters
+- Flags unusually dense item-drop piles as possible farm/activity clues
+- Uses a configurable 0–100 heuristic score and notification threshold; this is not a statistical probability and does not prove a base or farm
+- Configurable scan interval in seconds or ticks, chunk radius, and item-count thresholds
+- Local outline markers around qualifying item clusters
+- Optional capture of redstone-related sounds that Minecraft's client SoundManager is already playing (pistons, switches/buttons/pressure plates, dispensers/droppers/observers/repeaters/comparators/redstone torches)
+- Repeated sound alerts at the same coarse location are rate-limited
+- Local notification text and a bounded history saved under `config/nova_client/base_scout_history.properties`
+- History can be opened and cleared from the module settings; old entries expire automatically and the maximum count is configurable
+- No chunk forcing, hidden server data, packet probing, or server-side code
 
-The visualizer emits debug gizmos during Fabric API's `LevelExtractionEvents.END_EXTRACTION` per-frame callback. This replaces the earlier client-tick submission path, which could only enqueue temporary gizmos at tick rate and caused visible flicker at higher frame rates. Filled mode uses both the stroke and fill components of `GizmoStyle`, with a stronger fill alpha for clear visibility.
+The item-cluster signal is only a heuristic. A pile may come from a farm, a player dropping items, or ordinary gameplay; it is not proof of a base or farm. Sound capture only sees events that the client itself is already playing, within the module's local radius check.
 
-The `Durch Wände (nur mit Erlaubnis)` option uses Minecraft's explicit always-on-top debug-gizmo mode. Use it only in single-player or on multiplayer servers where the server owner has explicitly permitted this visualization. Nova Client does not include anti-cheat bypass or stealth functionality.
+### Fullbright
+- Client-side lightmap brightness override
+- Configurable strength (1–100%, mapped to Minecraft’s 0–1 lightmap brightness factor)
+- Restores vanilla brightness after the module is disabled
 
-## Toolchain
+## Install
 
-- Minecraft Java Edition 26.3
-- Java 25
-- Fabric Loader 0.20.1
-- Fabric API 0.166.0+26.3
-- Fabric Loom 1.19-SNAPSHOT
-- Gradle 9.9.1
+1. Use Minecraft Java 26.3 with Fabric Loader 0.20.1 or newer.
+2. Install Fabric API 0.166.0+26.3 or a compatible later 26.3 build.
+3. Put `nova-client-0.3.0.jar` in the instance's `mods` folder.
+4. Press Right Shift in game to open the Nova menu.
 
-The project uses the 26.3 Mojang-mapped names and split `main` / `client` source sets.
+Java 25 is required to build and run the target Minecraft release.
 
-## Build
+## Build via GitHub Actions
 
-1. Use a JDK 25 and Gradle 9.9.1.
-2. Open this folder as a Gradle project, or run `gradle --no-daemon clean build`.
-3. Copy `build/libs/nova-client-0.2.1.jar` to the Minecraft 26.3 Fabric instance's `mods` folder. Install Fabric API in that instance too.
+The included workflow builds with Java 25 and Gradle 9.9.1. Push to `main` or run `Build Nova Client` manually. Download the `nova-client-fabric-26.3-v0.3.0` artifact from the successful Actions run.
 
-The repository includes `.github/workflows/build.yml`, which builds the mod on pushes to `main` / `master` and can also be started manually from **Actions → Build Nova Client → Run workflow**. The workflow uploads the runtime mod JAR as an artifact; the sources JAR is not included in that artifact.
+## Add-ons
 
-## External module JARs
+External Nova add-on JARs are loaded at startup from `config/nova_client/modules`. Only install add-ons you trust: Java plug-ins run with the permissions of your Minecraft process.
 
-1. Compile an add-on against the built Nova Client JAR with Nova Client as a **compile-only** dependency. Do not bundle `dev.novaclient.api` inside the add-on JAR.
-2. Implement `dev.novaclient.api.ClientModule`.
-3. Add `META-INF/services/dev.novaclient.api.ClientModule` containing the fully qualified name of your implementation class (one class name per line).
-4. Put the resulting `.jar` in `config/nova_client/modules/`.
-5. Restart Minecraft. Add-ons are discovered during client initialization.
+## Not included in this iteration
 
-A Java add-on JAR is executable code. It can access files, the network, and other resources available to the Minecraft process. Only install add-ons you wrote yourself or fully trust. Add-ons are loaded at client startup; replacing or adding a JAR requires a restart.
+Per-entity name/health/equipment labels, container/light scanning, Freecam, and a live chunk-map view are not yet implemented. Sound capture is limited to the sound events the client actually plays; it cannot detect sounds outside Minecraft's normal client audio delivery. The scanner only inspects item entities already tracked by the client and never loads additional chunks.

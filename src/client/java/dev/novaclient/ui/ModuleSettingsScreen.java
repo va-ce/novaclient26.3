@@ -1,5 +1,6 @@
 package dev.novaclient.ui;
 
+import dev.novaclient.api.settings.ActionSetting;
 import dev.novaclient.api.settings.BooleanSetting;
 import dev.novaclient.api.settings.ChoiceSetting;
 import dev.novaclient.api.settings.ModuleSetting;
@@ -54,7 +55,11 @@ public final class ModuleSettingsScreen extends Screen {
             ModuleSetting<?> setting = settings.get(index);
             int rowY = panelY + 78 + (index - start) * 38;
 
-            if (setting instanceof BooleanSetting boolSetting) {
+            if (setting instanceof ActionSetting actionSetting) {
+                addRenderableWidget(Button.builder(Component.literal(actionSetting.buttonLabel()), button ->
+                                actionSetting.runAction())
+                        .bounds(panelX + PANEL_WIDTH - 139, rowY, 121, 20).build());
+            } else if (setting instanceof BooleanSetting boolSetting) {
                 addRenderableWidget(Button.builder(
                                 Component.literal(boolSetting.value() ? "AN" : "AUS"),
                                 button -> {

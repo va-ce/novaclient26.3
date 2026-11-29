@@ -3,8 +3,9 @@
   "id": "nova_client",
   "version": "${version}",
   "name": "Nova Client",
-  "description": "A client-side HUD, module framework, and configurable entity debug visualizer.",
+  "description": "A client-side HUD, module framework, local item-cluster scout, and fullbright utility.",
   "environment": "client",
+  "mixins": ["nova_client.mixins.json"],
   "entrypoints": {
     "client": [
       "dev.novaclient.NovaClient"
