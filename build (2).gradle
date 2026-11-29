@@ -1,0 +1,21 @@
+plugins {
+    id 'java'
+}
+
+group = 'dev.novaclient.example'
+version = '1.0.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+dependencies {
+    // Build the main Nova Client project first so this JAR exists.
+    compileOnly files('../build/libs/nova-client-0.1.0.jar')
+}
+
+jar {
+    archiveBaseName = 'nova-welcome-addon'
+}
