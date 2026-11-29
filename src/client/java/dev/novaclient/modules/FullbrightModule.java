@@ -7,15 +7,14 @@ import dev.novaclient.api.settings.NumberSetting;
 
 import java.util.List;
 
-/** Fullbright toggle backed by the Minecraft 26.3 lightmap render-state brightness. */
+/** Fullbright by feeding the vanilla night-vision lightmap path, not the gamma option. */
 public final class FullbrightModule implements ClientModule {
     private static volatile boolean active;
-    private static volatile float brightness = 1.0F;
-    private static volatile boolean restoreVanillaBrightness;
+    private static volatile float intensity = 1.0F;
 
     private final NumberSetting strength = new NumberSetting(
-            "strength", "Helligkeit (%)", 100.0, 1.0, 100.0, 5.0,
-            value -> brightness = value.floatValue() / 100.0F
+            "strength", "Night-Vision-Stärke (%)", 100.0, 25.0, 100.0, 5.0,
+            value -> intensity = value.floatValue() / 100.0F
     );
 
     @Override
@@ -30,7 +29,7 @@ public final class FullbrightModule implements ClientModule {
 
     @Override
     public String description() {
-        return "Lokale volle Helligkeit über die Lightmap";
+        return "Lokaler Night-Vision-Look über die native Lightmap";
     }
 
     @Override
@@ -40,28 +39,19 @@ public final class FullbrightModule implements ClientModule {
 
     @Override
     public void onEnable(ModuleContext context) {
-        restoreVanillaBrightness = false;
         active = true;
     }
 
     @Override
     public void onDisable(ModuleContext context) {
         active = false;
-        restoreVanillaBrightness = true;
     }
 
     public static boolean isActive() {
         return active;
     }
 
-    public static float brightness() {
-        return brightness;
-    }
-
-    /** Called once by the lightmap mixin after the module has just been disabled. */
-    public static boolean consumeRestoreVanillaBrightness() {
-        if (!restoreVanillaBrightness) return false;
-        restoreVanillaBrightness = false;
-        return true;
+    public static float intensity() {
+        return intensity;
     }
 }

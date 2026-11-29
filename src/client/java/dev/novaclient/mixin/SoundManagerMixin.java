@@ -11,12 +11,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(SoundManager.class)
 public abstract class SoundManagerMixin {
-    @Inject(method = "play", at = @At("RETURN"))
-    private void nova$capturePlayedLocalSound(SoundInstance sound,
-                                              CallbackInfoReturnable<SoundEngine.PlayResult> cir) {
-        if (cir.getReturnValue() != null
-                && cir.getReturnValue() != SoundEngine.PlayResult.NOT_STARTED) {
-            BaseScoutModule.captureSound(sound);
-        }
+    @Inject(method = "play", at = @At("HEAD"))
+    private void nova$captureSoundBeforeAudioFiltering(SoundInstance sound,
+                                                       CallbackInfoReturnable<SoundEngine.PlayResult> cir) {
+        // This runs before SoundEngine volume/attenuation/start decisions. It still only
+        // sees sounds delivered to this client or produced locally by vanilla.
+        BaseScoutModule.captureSound(sound);
     }
 }
