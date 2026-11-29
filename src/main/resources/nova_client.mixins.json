@@ -6,7 +6,8 @@
     "LightmapRenderStateExtractorMixin",
     "SoundManagerMixin",
     "ClientPacketListenerMixin",
-    "MultiPlayerGameModeMixin"
+    "MultiPlayerGameModeMixin",
+    "EntityTurnMixin"
   ],
   "injectors": {
     "defaultRequire": 1

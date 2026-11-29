@@ -1,7 +1,6 @@
 {
   "key.nova_client.open_menu": "Open Nova Menu",
   "key.nova_client.toggle_freecam": "Toggle Freecam",
-  "key.categories.nova_client.main": "Nova Client",
   "module.nova_client.entity_esp": "Entity ESP",
   "module.nova_client.base_scout": "Base Scout",
   "module.nova_client.fullbright": "Fullbright",
@@ -9,10 +8,5 @@
   "module.nova_client.fps_counter": "FPS Counter",
   "module.nova_client.coordinates": "Coordinates",
   "module.nova_client.compass": "Compass",
-  "key.nova_client.freecam_forward": "Freecam forward",
-  "key.nova_client.freecam_back": "Freecam backward",
-  "key.nova_client.freecam_left": "Freecam left",
-  "key.nova_client.freecam_right": "Freecam right",
-  "key.nova_client.freecam_up": "Freecam up",
-  "key.nova_client.freecam_down": "Freecam down"
+  "key.category.nova_client.main": "Nova Client"
 }

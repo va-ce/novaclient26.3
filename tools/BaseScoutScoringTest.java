@@ -91,18 +91,60 @@ public final class BaseScoutScoringTest {
                 "a just-dropped local item near the player should be suppressed by the fallback");
         check(!BaseScoutScoring.isWithinLocalDropSuppression(3.0, 0.0, 0.0),
                 "the local-drop fallback must not hide unrelated loot several blocks away");
-        check(BaseScoutScoring.highValueLootScore(100, 0, 0, 0) == 96,
-                "100 dropped diamonds should trigger a high-value loot alert");
+        check(BaseScoutScoring.highValueLootScore(100, 0, 0, 0) == 100,
+                "100 dropped diamonds should trigger an immediate maximum high-value loot alert");
         check(BaseScoutScoring.highValueLootScore(0, 64, 0, 0) == 100,
                 "64 dropped netherite blocks should trigger an immediate high-value loot alert");
         check(BaseScoutScoring.highValueLootScore(0, 0, 1, 0) == 100,
                 "a dropped elytra should trigger an immediate high-value loot alert");
         check(BaseScoutScoring.highValueLootScore(3, 0, 0, 0) == 0,
                 "a few dropped diamonds should not be treated as an immediate rare-loot alert");
-        check(BaseScoutScoring.containerHintScore(1) >= 10,
-                "a single unopened chest should be surfaced as a low-priority container hint");
-        check(BaseScoutScoring.containerHintScore(0) == 0,
-                "no containers should not create a container hint");
+        check(BaseScoutScoring.containerHintScore(1) == 0,
+                "one container must not create even a low-priority base hint");
+        check(BaseScoutScoring.containerHintScore(2) == 0,
+                "two chests in a spawner room must not create a base hint");
+        check(BaseScoutScoring.containerHintScore(3) == 0,
+                "three containers must remain below the minimum storage gate");
+        check(BaseScoutScoring.containerHintScore(4) == 24,
+                "four containers may be evaluated but do not automatically become a base alert");
+        check(!BaseScoutScoring.isCountedStorageContainerPath("minecraft:ender_chest"),
+                "ender chests must never count as storage evidence");
+        check(BaseScoutScoring.isCountedStorageContainerPath("minecraft:chest"),
+                "normal chests must count toward storage evidence");
+        check(BaseScoutScoring.isCountedStorageContainerPath("minecraft:hopper"),
+                "hoppers must count toward storage evidence");
+        check(BaseScoutScoring.isCountedStorageContainerPath("minecraft:dispenser"),
+                "dispensers must count toward storage evidence");
+        check(BaseScoutScoring.isCountedStorageContainerPath("minecraft:blue_shulker_box"),
+                "colored shulker boxes must count toward storage evidence");
+        check(!BaseScoutScoring.passesMinimumStorageGate(2, 4),
+                "two chests/spawner-room storage must not pass the minimum gate");
+        check(!BaseScoutScoring.passesMinimumStorageGate(3, 4),
+                "three containers must not pass the minimum gate");
+        check(BaseScoutScoring.passesMinimumStorageGate(4, 4),
+                "four storage containers should enter contextual evaluation");
+        check(!BaseScoutScoring.passesMinimumStorageGate(0, 4),
+                "even deep rare crafted blocks do not bypass the four-container base gate");
+        check(!BaseScoutScoring.passesMinimumStorageGate(2, 4),
+                "two chests in a deep spawner room must still fail the strict container gate");
+
+        check(!BaseScoutScoring.meetsMarkerThreshold(30, 97),
+                "a 30/100 chunk must not be drawn with a 97/100 marker threshold");
+        check(!BaseScoutScoring.meetsMarkerThreshold(45, 97),
+                "a low-score sound or block-event marker must not bypass the base threshold");
+        check(BaseScoutScoring.meetsMarkerThreshold(97, 97),
+                "a score equal to the selected threshold must be drawn");
+        check(BaseScoutScoring.effectiveItemClusterScore(30, 100) == 100,
+                "high-value loot markers and labels must use the effective score, not the ordinary cluster score");
+        check(!BaseScoutScoring.meetsMarkerThreshold(
+                        BaseScoutScoring.effectiveItemClusterScore(30, 0), 97),
+                "an ordinary 30/100 item cluster must never bypass a threshold of 97");
+        check(BaseScoutScoring.applyMineshaftContextPenalty(76, 0, 0, 0, 0, 0.0, 5) == 18,
+                "generated mineshaft rails/supports must be heavily down-ranked");
+        check(BaseScoutScoring.applyMineshaftContextPenalty(96, 5, 2, 3, 0, 0.0, 6) == 96,
+                "a strongly corroborated player-built base inside a mineshaft must remain high-scoring");
+        check(BaseScoutScoring.applyMineshaftContextPenalty(94, 0, 0, 0, 8, 24.0, 2) == 94,
+                "deep rare crafted valuables in a mineshaft context remain strong evidence");
 
         int deepMinedDiamondDrops = BaseScoutScoring.itemClusterScore(10, 10, 1, 10, 0, 0, 5, 40);
         check(deepMinedDiamondDrops <= 72,

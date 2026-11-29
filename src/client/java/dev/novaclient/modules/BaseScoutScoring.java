@@ -7,6 +7,25 @@ package dev.novaclient.modules;
 public final class BaseScoutScoring {
     private BaseScoutScoring() { }
 
+    /** Storage blocks that count toward the minimum base-evidence gate. Ender chests never count. */
+    public static boolean isCountedStorageContainerPath(String path) {
+        String id = normalize(path);
+        if (id.equals("ender_chest")) return false;
+        return id.equals("chest") || id.equals("trapped_chest") || id.equals("barrel")
+                || id.equals("hopper") || id.equals("dispenser") || id.equals("dropper")
+                || id.equals("crafter") || id.equals("shulker_box") || id.endsWith("_shulker_box");
+    }
+
+    /**
+     * A block-based base candidate must contain at least four counted storage containers.
+     * Valuable dropped loot is handled by the separate item-loot alert path and cannot bypass
+     * this structural gate. Ender chests are not counted by isCountedStorageContainerPath.
+     */
+    public static boolean passesMinimumStorageGate(int storageContainers, int minimumContainers) {
+        int minimum = Math.max(4, minimumContainers);
+        return Math.max(0, storageContainers) >= minimum;
+    }
+
     public static int chunkScore(int storage, int utilities, int redstone, int valuable,
                                  int rareValuable, int building, int buildingTypes,
                                  double averageDepth, double averageRareValuableDepth,
@@ -154,7 +173,7 @@ public final class BaseScoutScoring {
         if (netheriteBlockItems >= 16) return 96;
         if (netheriteBlockItems >= 4) return 90;
         if (netheriteBlockItems >= 1) return 76;
-        if (diamondItems >= 100) return 96;
+        if (diamondItems >= 100) return 100;
         if (diamondItems >= 64) return 92;
         if (diamondItems >= 32) return 84;
         if (otherRareItems >= 1) return 90;
@@ -169,10 +188,48 @@ public final class BaseScoutScoring {
         return highValueScore > 0 || score >= 50;
     }
 
-    /** Low-priority visual hint for a container that has no corroborating base evidence yet. */
+    /** Effective score used consistently for item-cluster markers, history and alerts. */
+    public static int effectiveItemClusterScore(int baseScore, int highValueScore) {
+        return Math.max(Math.max(0, Math.min(100, baseScore)),
+                Math.max(0, Math.min(100, highValueScore)));
+    }
+
+    /** A candidate is drawn only when it meets the user-configured marker/notification score. */
+    public static boolean meetsMarkerThreshold(int score, int threshold) {
+        int safeScore = Math.max(0, Math.min(100, score));
+        int safeThreshold = Math.max(0, Math.min(100, threshold));
+        return safeScore >= safeThreshold;
+    }
+
+    /**
+     * Suppresses generated-mineshaft construction noise. A real, strongly corroborated base
+     * inside a mineshaft can still score highly; rails, supports and incidental loot alone cannot.
+     */
+    public static int applyMineshaftContextPenalty(int score, int storage, int utilities,
+                                                   int redstone, int rareValuable,
+                                                   double averageRareValuableDepth,
+                                                   int buildingTypes) {
+        int safeScore = Math.max(0, Math.min(100, score));
+        if (rareValuable >= 4 && averageRareValuableDepth >= 18.0) return safeScore;
+
+        boolean corroboratedBasePattern = storage >= 4
+                && (utilities >= 2 || redstone >= 3)
+                && buildingTypes >= 4;
+        if (corroboratedBasePattern) return safeScore;
+
+        boolean partialBasePattern = storage >= 3
+                && (utilities >= 1 || redstone >= 2)
+                && buildingTypes >= 3;
+        if (partialBasePattern) return Math.min(safeScore, 62);
+
+        return Math.min(safeScore, 18);
+    }
+
+    /** Legacy score helper; hints are intentionally disabled until the minimum storage gate. */
     public static int containerHintScore(int storageBlocks) {
-        if (storageBlocks <= 0) return 0;
-        return Math.min(24, Math.max(10, storageBlocks * 6));
+        // Fewer than four containers are common in dungeons, mineshafts and ordinary builds.
+        if (storageBlocks < 4) return 0;
+        return Math.min(24, storageBlocks * 6);
     }
 
     /** Heightmap-relative depth, clamped to zero for positions above the local surface. */
